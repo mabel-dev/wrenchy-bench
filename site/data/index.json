@@ -1,5 +1,102 @@
 [
  {
+  "run_id": "2026-11-30T21:57Z",
+  "run_date": "2026-11-30T22:01:07.259768+00:00",
+  "status": "ok",
+  "engine_version": "0.10.3",
+  "engine_build": 3911,
+  "host": {
+   "availability_zone": "us-east-1a",
+   "cpu_count": 16,
+   "cpu_model": "AWS Graviton4 (Neoverse-V2)",
+   "instance_type": "c8g.4xlarge",
+   "mem_total_bytes": 33012969472,
+   "memory_gib": 32
+  },
+  "totals": {
+   "clickbench_parquet": {
+    "crashed": 0,
+    "error": 0,
+    "ok": 43,
+    "peak_rss_bytes": 19501142016,
+    "queries": 43,
+    "sum_min_ms": 8584.505581,
+    "timeout": 0,
+    "unstable": 0
+   },
+   "clickbench_rugo": {
+    "crashed": 0,
+    "error": 0,
+    "ok": 43,
+    "peak_rss_bytes": 15225757696,
+    "queries": 43,
+    "sum_min_ms": 6234.5802,
+    "timeout": 0,
+    "unstable": 0
+   },
+   "clickbench_skene": {
+    "crashed": 0,
+    "error": 0,
+    "ok": 43,
+    "peak_rss_bytes": 13444657152,
+    "queries": 43,
+    "sum_min_ms": 8844.523789,
+    "timeout": 0,
+    "unstable": 0
+   },
+   "h2o": {
+    "crashed": 0,
+    "error": 0,
+    "ok": 15,
+    "peak_rss_bytes": 25961840640,
+    "queries": 15,
+    "sum_min_ms": 13193.45029,
+    "timeout": 0,
+    "unstable": 0
+   },
+   "job": {
+    "crashed": 0,
+    "error": 0,
+    "ok": 113,
+    "peak_rss_bytes": 5514522624,
+    "queries": 113,
+    "sum_min_ms": 6240.903226,
+    "timeout": 0,
+    "unstable": 0
+   },
+   "tpch_sf1": {
+    "crashed": 0,
+    "error": 0,
+    "ok": 22,
+    "peak_rss_bytes": 1433161728,
+    "queries": 22,
+    "sum_min_ms": 512.823011,
+    "timeout": 0,
+    "unstable": 0
+   },
+   "tpch_sf10": {
+    "crashed": 0,
+    "error": 0,
+    "ok": 22,
+    "peak_rss_bytes": 4642906112,
+    "queries": 22,
+    "sum_min_ms": 2834.291289,
+    "timeout": 0,
+    "unstable": 0
+   },
+   "tpch_sf100": {
+    "crashed": 0,
+    "error": 0,
+    "ok": 22,
+    "peak_rss_bytes": 31226224640,
+    "queries": 22,
+    "sum_min_ms": 31917.357708,
+    "timeout": 0,
+    "unstable": 0
+   }
+  }
+ },
+ {
   "run_id": "2026-11-29T17:26Z",
   "run_date": "2026-11-29T17:29:38.031164+00:00",
   "status": "ok",
