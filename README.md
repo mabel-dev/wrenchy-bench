@@ -95,7 +95,7 @@ the report says so.
 
 ## Licensing and attribution
 
-This repository's own code (the harness, infrastructure, site and scripts) is
+This repository's own code (the harness, infrastructure and scripts) is
 licensed under the Apache License 2.0, see [LICENSE](LICENSE). **That licence
 does not cover the third-party benchmark material**: the queries under
 `queries/` and the corpora derived from the benchmarks' data keep the terms of

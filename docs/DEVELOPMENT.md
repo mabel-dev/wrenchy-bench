@@ -18,7 +18,10 @@ from GAR, syncs the corpora from GCS, runs the suite with
 `--require-engine-isa sve2`, writes its bundle to
 `gs://opteryx_data/benchmarks/results/runs/<run_id>/` and deletes itself.
 `daily.yml` dispatches `collect.yml` with the run id; the collector waits for
-`STATUS`, compares against history, publishes telemetry and updates the site.
+`STATUS`, compares against history, publishes telemetry and commits the run to
+`history/`. The results are shown on the
+[benchmarks fieldnote](https://fieldnotes.opteryx.app/opteryx/benchmarks), which
+reads the telemetry tables.
 About 15 minutes from launch to results.
 
 The version and build are recorded per run, so a number is attributable to an
@@ -52,7 +55,7 @@ harness/
   probe.py        peak RSS / CPU / block I/O — stdlib only
   manifest.py     corpus manifests: build at publish, verify before every run
   schema.py       the opteryx.benchmarks.* table contracts
-  report.py       regression detection and the site data
+  report.py       regression detection against history/
   publish.py      Parquet via rugo, committed through the upload service
 corpus/
   convert.py      build the corpora (rugo parquet, and the ClickBench Skene mirror) from upstream parquet, once
@@ -63,7 +66,7 @@ infra/
   find-run.sh, wait-for-run.sh   the collector's helpers
 bootstrap/
   gce-startup.sh  what the VM runs
-site/             the static results browser
+history/runs/     one summary per run: the regression baseline, committed by the collector
 docs/PREFLIGHT.md what this still needs from opteryx-core
 ```
 
@@ -102,7 +105,7 @@ python corpus/publish.py --source ../opteryx-core/scratch/job_rugo --name job_ru
 ```bash
 python harness/run_suite.py --data-root <dir with testdata/ and scratch/> \
     --out /tmp/bundle --only tpch_sf1 --skip-calibration
-python harness/report.py --bundle /tmp/bundle --site-data site/data
+python harness/report.py --bundle /tmp/bundle --history history
 python harness/publish.py --bundle /tmp/bundle --dry-run
 ```
 

@@ -1,4 +1,4 @@
-"""Fold a run bundle into the committed history, detect regressions, write the site data.
+"""Fold a run bundle into the committed history and detect regressions.
 
 Deliberately compares against the JSON history committed in this repo rather
 than querying opteryx.benchmarks.telemetry. The suite must not depend on the
@@ -8,9 +8,12 @@ outage is not regression detection. The telemetry tables are the richer surface
 for ad-hoc questions; this is the mechanism that has to keep working.
 
 Writes:
-    site/data/runs/<run_id>.json   per-query minimums for one run
-    site/data/index.json           every run, newest first, with headline totals
-    <bundle>/REPORT.md             the PR body
+    history/runs/<run_id>.json   per-query minimums for one run; the baseline
+                                 the next run is compared against
+    <bundle>/REPORT.md           the issue body
+
+The results are shown on the opteryx/benchmarks fieldnote, from the telemetry
+tables. This history is only the regression baseline.
 """
 
 from __future__ import annotations
@@ -84,9 +87,9 @@ def minimums(records: list[dict]) -> dict[str, dict]:
     return grouped
 
 
-def load_history(site_data: str) -> list[dict]:
+def load_history(history_dir: str) -> list[dict]:
     """Committed run summaries, oldest first."""
-    runs_dir = os.path.join(site_data, "runs")
+    runs_dir = os.path.join(history_dir, "runs")
     if not os.path.isdir(runs_dir):
         return []
     history = []
@@ -234,7 +237,7 @@ def catalogue_spec(instance_type: str) -> tuple[int | None, int | None]:
     """(vCPUs, GiB) as the cloud sells the instance, derived from its name.
 
     Measured MemTotal is always a little under the sold figure (the kernel
-    keeps some), so the site quotes the catalogue number people recognise.
+    keeps some), so the history records the catalogue number people recognise.
     """
     if is_gce(instance_type):
         family, _, rest = instance_type.partition("-")
@@ -271,7 +274,7 @@ def processor_and_arch(instance_type: str) -> tuple[str | None, str | None]:
 
 
 def host_spec(run: dict) -> dict:
-    """The box the run measured on, as the site shows it."""
+    """The box the run measured on, as the history records it."""
     host = run.get("host") or {}
     instance_type = run.get("instance_type") or ""
     cpu = host.get("cpu_model")
@@ -293,7 +296,7 @@ def host_spec(run: dict) -> dict:
 
 
 def summarise(run: dict, current: dict) -> dict:
-    """The compact per-run object the site reads."""
+    """The compact per-run object kept in the history: the next run's baseline."""
     totals = {}
     for line, queries in current["lines"].items():
         clean = [entry["min_ms"] for entry in queries.values() if entry["min_ms"]]
@@ -387,7 +390,7 @@ def render_markdown(summary: dict, findings: list[dict], baseline_count: int) ->
 def main() -> int:
     parser = argparse.ArgumentParser(description="Report on a run bundle")
     parser.add_argument("--bundle", required=True)
-    parser.add_argument("--site-data", default="site/data")
+    parser.add_argument("--history", default="history", help="the committed run history")
     args = parser.parse_args()
 
     with open(os.path.join(args.bundle, "manifest.json")) as handle:
@@ -401,7 +404,7 @@ def main() -> int:
         "instance_type": run.get("instance_type"),
         "engine_isa": run.get("engine_isa"),
     }
-    history = load_history(args.site_data)
+    history = load_history(args.history)
     findings = detect(current, history)
     baseline_count = len(baseline_runs(current, history))
     if run.get("status") in ("failed", "degraded"):
@@ -425,24 +428,10 @@ def main() -> int:
         )
     summary = summarise(run, current)
 
-    os.makedirs(os.path.join(args.site_data, "runs"), exist_ok=True)
+    os.makedirs(os.path.join(args.history, "runs"), exist_ok=True)
     slug = summary["run_id"].replace(":", "").replace("-", "")
-    with open(os.path.join(args.site_data, "runs", f"{slug}.json"), "w") as handle:
+    with open(os.path.join(args.history, "runs", f"{slug}.json"), "w") as handle:
         json.dump(summary, handle, indent=1, sort_keys=True)
-
-    index = [
-        {
-            key: run_summary.get(key)
-            for key in (
-                "run_id", "run_date", "status", "engine_version", "engine_build", "engine_isa",
-                "host", "totals",
-            )
-        }
-        for run_summary in load_history(args.site_data)
-    ]
-    index.sort(key=lambda entry: entry["run_date"], reverse=True)
-    with open(os.path.join(args.site_data, "index.json"), "w") as handle:
-        json.dump(index, handle, indent=1)
 
     report = render_markdown(summary, findings, baseline_count)
     with open(os.path.join(args.bundle, "REPORT.md"), "w") as handle:

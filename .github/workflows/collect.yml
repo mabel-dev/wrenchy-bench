@@ -74,12 +74,12 @@ jobs:
           gcloud storage rsync --recursive "${RESULTS_PREFIX}/runs/${{ steps.find.outputs.run_id }}" bundle
 
       - id: report
-        name: Compare against history and build the site data
+        name: Compare against history
         continue-on-error: true # findings set a non-zero exit; that is data, not a broken job
-        run: python harness/report.py --bundle bundle --site-data site/data
+        run: python harness/report.py --bundle bundle --history history
 
       - name: Publish to opteryx.telemetry
-        # Runs after the site data is written and never gates it. The suite
+        # Runs after the history is written and never gates it. The suite
         # must not depend on the thing it measures: a platform outage costs a
         # table commit, not a day of history.
         continue-on-error: true
@@ -93,21 +93,21 @@ jobs:
           echo "::add-mask::$(python -c 'import json,sys; print(json.loads(sys.argv[1])["client_secret"])' "$SECRET")"
           OPTERYX_CREDENTIALS="$SECRET" python harness/publish.py --bundle bundle
 
-      - name: Commit the run to the site
+      - name: Commit the run to the history
         # ⛔ REBASE BEFORE PUSH, WITH RETRIES. The job checks out main when it
         # starts and pushes 20-80 minutes later, after the wait — any human
         # push in that window makes this push non-fast-forward and `set -e`
-        # kills the job before the site deploys. On 2026-08-27 the margin was
+        # kills the job before the run is recorded. On 2026-08-27 the margin was
         # SIXTEEN SECONDS: the run wrote STATUS at 17:59:39, a bench_runner
         # edit landed on main at 17:59:55, and the collector's push at ~18:00
         # was rejected — a clean 0.9.84 run collected, published to the
-        # platform, and then dropped before reaching the site. The collector
-        # only ever adds site/data files, so rebasing onto whatever landed is
+        # platform, and then dropped before reaching the history. The collector
+        # only ever adds history/ files, so rebasing onto whatever landed is
         # always safe.
         run: |
           git config user.name  "opteryx-bench"
           git config user.email "bench@opteryx.app"
-          git add site/data
+          git add history
           git diff --quiet --cached || git commit -m "bench: ${{ steps.find.outputs.run_id }}"
           for attempt in 1 2 3; do
             git pull --rebase origin main
