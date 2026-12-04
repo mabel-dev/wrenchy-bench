@@ -4,7 +4,7 @@ Daily performance baselining for [Opteryx](https://github.com/mabel-dev/opteryx-
 
 Eight workloads, one `n4a-standard-16` (Google Axion, the opteryx.app fleet's
 machine family), daily. Corpora are built once and stored, never regenerated. Results land in `opteryx.benchmarks.telemetry`
-and on a [GitHub Pages site](https://mabel-dev.github.io/wrenchy-bench/).
+and are shown on the [benchmarks fieldnote](https://fieldnotes.opteryx.app/opteryx/benchmarks).
 
 ## Purpose
 
