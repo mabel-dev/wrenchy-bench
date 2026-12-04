@@ -1,7 +1,12 @@
 name: collect benchmark results
 
-# The collector is dispatched by daily.yml after Lambda starts the runner.
-# Re-running this workflow collects an existing bundle; it does not launch EC2.
+# The collector is dispatched by daily.yml after the launcher starts the runner.
+# Re-running this workflow collects an existing bundle; it does not launch a VM.
+#
+# It never touches the VM. The box deletes itself when it finishes, and GCE
+# deletes it at 90 minutes regardless (the launcher's max-run-duration), so
+# there is no terminate-and-disarm step to get wrong — see the git history of
+# this file for the two EC2 incidents that step caused.
 
 on:
   workflow_dispatch:
@@ -12,7 +17,7 @@ on:
 
 permissions:
   contents: write
-  id-token: write # OIDC to AWS
+  id-token: write # OIDC to GCP (results) and AWS (the publishing credential)
   issues: write
   actions: write # to dispatch pages.yml explicitly — see the deploy step below
 
@@ -21,20 +26,18 @@ concurrency:
   cancel-in-progress: false
 
 env:
+  # Not secrets: identifiers. What restricts them is the trust on the other
+  # side — the workload identity binding admits only this repository, and the
+  # AWS role's OIDC trust is scoped to `repo:mabel-dev/wrenchy-bench:*`.
+  GCP_WIF_PROVIDER: projects/762690895289/locations/global/workloadIdentityPools/github/providers/github
+  GCP_BENCH_SERVICE_ACCOUNT: wrenchy-bench-actions@mabeldev.iam.gserviceaccount.com
+  RESULTS_PREFIX: gs://opteryx_data/benchmarks/results
+  # AWS remains for one thing: the opteryx PAT the publish step reads from
+  # Secrets Manager. The runner, corpora and results are all in GCP now.
   AWS_REGION: us-east-1
-  # Not a secret. A role ARN is an identifier, not a credential — the OIDC
-  # trust policy is what restricts it, and that is scoped to
-  # `repo:mabel-dev/wrenchy-bench:*`. Keeping it in the workflow means one
-  # fewer thing to configure by hand and one fewer thing to get wrong.
   AWS_BENCH_ROLE_ARN: arn:aws:iam::045121776141:role/opteryx-bench-actions
   OPTERYX_PAT_SECRET: ichnos/opteryx-pat
   OPTERYX_CLIENT_ID: xb500
-  # Declared but never read by this workflow — the collector only touches the
-  # results bucket. Kept in step with harness/config.py's CORPUS_VERSION so it
-  # cannot sit here naming a prefix that no longer exists; the v1 corpora it
-  # used to point at were deleted once the v2 rebuild was proven by a run.
-  CORPUS_PREFIX: s3://opteryx-bench-corpora/v2026-09-skene3
-  RESULTS_BUCKET: s3://opteryx-bench-results
 
 jobs:
   collect:
@@ -47,10 +50,12 @@ jobs:
         with:
           python-version: "3.12"
 
-      - uses: aws-actions/configure-aws-credentials@v4
+      - uses: google-github-actions/auth@v2
         with:
-          role-to-assume: ${{ env.AWS_BENCH_ROLE_ARN }}
-          aws-region: ${{ env.AWS_REGION }}
+          workload_identity_provider: ${{ env.GCP_WIF_PROVIDER }}
+          service_account: ${{ env.GCP_BENCH_SERVICE_ACCOUNT }}
+
+      - uses: google-github-actions/setup-gcloud@v2
 
       - id: find
         name: Find the run to collect
@@ -61,23 +66,30 @@ jobs:
       - name: Wait for the run bundle
         env:
           RUN_ID: ${{ steps.find.outputs.run_id }}
-          # 80m, against a ~25m suite and a 1h kill-switch: long enough to
-          # outlast the switch (so a wedged run's termination is observed
-          # rather than raced), short enough that a dead run is reported the
-          # same morning. The old 450m default was sized for an 8h switch and
-          # meant a wedge sat unreported for most of a day.
+          # 80m, against a ~15m run, the box's own 75m watchdog and GCE's 90m
+          # max-run-duration: long enough that a wedged box has reported itself
+          # failed (the watchdog writes STATUS), short enough that a dead run
+          # is reported the same morning.
           DEADLINE_MINUTES: "80"
         run: bash infra/wait-for-run.sh
 
       - name: Download the bundle
-        env:
-          RUN_ID: ${{ steps.find.outputs.run_id }}
-        run: aws s3 sync "${RESULTS_BUCKET}/runs/${{ steps.find.outputs.run_id }}/" bundle/
+        run: |
+          mkdir -p bundle
+          gcloud storage rsync --recursive "${RESULTS_PREFIX}/runs/${{ steps.find.outputs.run_id }}" bundle
 
       - id: report
         name: Compare against history and build the site data
         continue-on-error: true # findings set a non-zero exit; that is data, not a broken job
         run: python harness/report.py --bundle bundle --site-data site/data
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        # Only for the PAT below. Not fatal to the job: publishing never gates
+        # the site data, and neither does reaching the account that holds it.
+        continue-on-error: true
+        with:
+          role-to-assume: ${{ env.AWS_BENCH_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
 
       - name: Publish to opteryx.telemetry
         # Runs after the site data is written and never gates it. The suite
@@ -154,64 +166,3 @@ jobs:
             --title "Benchmark regression · ${{ steps.find.outputs.run_id }}" \
             --body-file bundle/REPORT.md \
             --label benchmark
-
-      - name: Terminate the instance and disarm the kill-switch
-        # ⛔ THE ALARM IS ONLY REMOVED ONCE THE INSTANCE IS CONFIRMED GONE.
-        #
-        # These two commands used to run unconditionally, each `|| true`. The
-        # collector's role has cloudwatch:DeleteAlarms but NOT
-        # ec2:TerminateInstances, so the delete succeeded while the terminate
-        # silently failed — stripping the last-resort kill-switch off an
-        # instance that was still running. On 2026-08-19 that cost 10 hours:
-        # the 0.9.71 run wedged at 20:50, this job hit wait-for-run.sh's 450m
-        # deadline at ~04:12, `if: always()` deleted the alarm — 27 minutes
-        # before the 8h alarm would have terminated the box itself — and the
-        # instance then ran unprotected until it was killed by hand.
-        #
-        # Leaving an alarm behind is harmless; removing one from a live
-        # instance is not. So: terminate, verify, and only then disarm.
-        #
-        # ⛔ AND NEVER TERMINATE A RUN THAT HAS NOT FINISHED. This step is
-        # `always()`, so it fires when the job fails instantly too — which was
-        # harmless only while the terminate silently failed for want of
-        # ec2:TerminateInstances. Granting that permission turned it live: on
-        # 2026-08-20 the collector killed the 0.9.74 run FIFTEEN SECONDS after
-        # the launcher started it (CloudTrail: RunInstances 07:06:30, then
-        # TerminateInstances by GitHubActions 07:06:45), and the whole daily
-        # run was lost before it had installed the engine.
-        #
-        # STATUS is the box's own "I am done" marker, written last. Its absence
-        # means the run is either still going or wedged, and neither is this
-        # job's to kill — the kill-switch bounds the wedge at an hour.
-        if: always()
-        run: |
-          ID="${{ steps.find.outputs.instance_id }}"
-          if [ -z "$ID" ]; then
-            echo "no instance id for this run — nothing to clean up"
-            exit 0
-          fi
-
-          RUN="${{ steps.find.outputs.run_id }}"
-          if ! aws s3 ls "${RESULTS_BUCKET}/runs/${RUN}/STATUS" >/dev/null 2>&1; then
-            echo "::warning::${RUN} has written no STATUS — it has not finished."
-            echo "::warning::Leaving ${ID} and its kill-switch alone; the switch bounds it at 1h."
-            exit 0
-          fi
-
-          if ! aws ec2 terminate-instances --instance-ids "$ID" >/dev/null 2>&1; then
-            echo "::warning::could not terminate ${ID} (missing ec2:TerminateInstances?)."
-            echo "::warning::LEAVING the kill-switch armed — it is the only thing that can stop it."
-            exit 0
-          fi
-
-          state=$(aws ec2 describe-instances --instance-ids "$ID" \
-            --query 'Reservations[].Instances[].State.Name' --output text 2>/dev/null || true)
-          case "$state" in
-            shutting-down|terminated)
-              aws cloudwatch delete-alarms --alarm-names "opteryx-bench-killswitch-$ID" 2>/dev/null || true
-              echo "terminated ${ID} (${state}) and disarmed its kill-switch"
-              ;;
-            *)
-              echo "::warning::${ID} is '${state:-unknown}' after terminate — kill-switch left armed."
-              ;;
-          esac

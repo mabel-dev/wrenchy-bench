@@ -17,24 +17,25 @@ from dataclasses import dataclass
 # Storage
 # --------------------------------------------------------------------------
 
-# S3, in the runner's own region, is where the corpora are read from.
+# GCS, in us-east1 beside the opteryx.app fleet, is where the corpora live.
 #
-# GCS to EC2 is internet egress at ~$0.12/GB: ~76GB per run is ~$9, or
-# ~$270/month at daily cadence — more than the compute it feeds. S3 to EC2
-# in-region is free, and 76GB of S3 Standard is ~$1.75/month.
-S3_CORPUS_PREFIX = "s3://opteryx-bench-corpora"
-S3_RESULTS_PREFIX = "s3://opteryx-bench-results"
-
-# The optional engine-facing copy, written by `corpus/publish.py --also-gcs`.
+# The runner moves to the fleet's machine family (N4A / Axion) so it measures
+# the Artifact Registry build opteryx.app runs, on the hardware it runs on; the
+# VM reads this bucket in-region. It is also the engine-facing copy: Opteryx
+# has a GCS filesystem (opteryx/connectors/io_systems/gcs_filesystem.py) and
+# NO S3 one, so this is the copy the corpora are queryable from as datasets.
 #
-# ⛔ It is not redundancy and not a fallback — the runner never reads it. It
-# exists only so the corpora are queryable as datasets, because Opteryx has a
-# GCS filesystem (opteryx/connectors/io_systems/gcs_filesystem.py) and NO S3
-# one. Without this copy the benchmark corpora cannot be referenced from the
-# engine at all. It costs ~$1.75/month in storage and no egress, since nothing
-# reads it on a schedule.
+# v2026-09-skene3 was copied here from S3 by Storage Transfer Service on
+# 2026-12-04 and checked object by object; every MANIFEST.json is byte-identical,
+# so corpus hashes are continuous across the move.
 GCS_BUCKET = "opteryx_data"
 GCS_PREFIX = f"gs://{GCS_BUCKET}/benchmarks"
+
+# ⛔ LEGACY: what the EC2 runner reads, in its own region, until it is
+# decommissioned. corpus/publish.py writes both so the two runners cannot read
+# different data while they overlap. Delete with the AWS infrastructure.
+S3_CORPUS_PREFIX = "s3://opteryx-bench-corpora"
+S3_RESULTS_PREFIX = "s3://opteryx-bench-results"
 
 # The same datasets as v2026-08-skene2, rebuilt in skene format v3 (column-major,
 # 65,536-row row groups fetched in blocks of 4, files closed at 4 GiB) by

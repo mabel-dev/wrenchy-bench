@@ -4,24 +4,41 @@ How this harness is built, run, and operated.
 
 ## How a run happens
 
-The box installs the **published wheel** rather than building from source. A
-GitHub Actions workflow launches one run daily at 11:00 UTC by invoking the AWS
-launcher Lambda. It does not check PyPI or compare versions; the Lambda uses its
-configured engine version (latest by default). The returned run ID is passed to
-the collector workflow, which waits for the bundle, compares results against
-history, publishes telemetry, and updates the site. A run typically takes about
-20 minutes; the 1-hour kill-switch bounds a runaway instance.
+The box measures the **Artifact Registry build** of opteryx-core, the wheel
+opteryx.app runs, on the fleet's machine family: one `n4a-standard-16` (Google
+Axion) in us-east1-b, created fresh for each run. Nothing is built from source.
 
-The version is recorded per run, so a number is attributable to an exact
-release rather than to "whatever main was".
+`daily.yml` runs at 09:00 UTC. It signs in to GCP through the org's GitHub
+workload identity pool and calls the launcher, a Cloud Run function
+(`infra/gcp/launcher/`). The launcher refuses while an earlier run is alive,
+then creates the VM with the startup script from
+`gs://opteryx_data/benchmarks/bootstrap/`. It does not check for releases or
+compare versions; `latest` is whatever GAR serves. The VM installs the engine
+from GAR, syncs the corpora from GCS, runs the suite with
+`--require-engine-isa sve2`, writes its bundle to
+`gs://opteryx_data/benchmarks/results/runs/<run_id>/` and deletes itself.
+`daily.yml` dispatches `collect.yml` with the run id; the collector waits for
+`STATUS`, compares against history, publishes telemetry and updates the site.
+About 15 minutes from launch to results.
 
-Start a run by hand with:
+The version and build are recorded per run, so a number is attributable to an
+exact release rather than to "whatever main was".
+
+Start a run by hand from the Actions tab (`daily benchmark run`, which takes an
+engine version and build), or call the launcher directly:
 
 ```bash
-aws lambda invoke --function-name opteryx-bench-launcher \
-  --payload '{}' --cli-binary-format raw-in-base64-out /tmp/launch.json
-cat /tmp/launch.json
+curl -X POST https://wrenchy-bench-launcher-762690895289.us-east1.run.app \
+  -H "Authorization: Bearer $(gcloud auth print-identity-token)" \
+  -H 'Content-Type: application/json' \
+  -d '{"engine_version": "0.10.3", "engine_isa": "base"}'
 ```
+
+To try an uncommitted harness without merging it, upload `git diff` to
+`gs://opteryx_data/benchmarks/patches/<name>.patch` and pass
+`"harness_patch": "gs://opteryx_data/benchmarks/patches/<name>.patch"`; the run
+records `harness_dirty: true`. A direct call is not collected automatically:
+dispatch `collect.yml` with its run id.
 
 ## Layout
 
@@ -40,8 +57,14 @@ harness/
 corpus/
   convert.py      build the corpora (rugo parquet, and the ClickBench Skene mirror) from upstream parquet, once
   publish.py      manifest, push to GCS, mirror to S3
-infra/            terraform, the launcher Lambda, and the collector's helpers
-bootstrap/        what the instance runs
+infra/
+  gcp/            terraform for the identities, the launcher (Cloud Run function)
+                  and deploy-launcher.sh
+  find-run.sh, wait-for-run.sh   the collector's helpers
+  main.tf, lambda/   LEGACY: the AWS runner, retired 2026-12-04, not yet destroyed
+bootstrap/
+  gce-startup.sh  what the VM runs
+  user-data.sh    LEGACY: what the EC2 instance ran
 site/             the static results browser
 docs/PREFLIGHT.md what this still needs from opteryx-core
 ```
@@ -57,15 +80,16 @@ populated from the first run.
 
 ## Corpora
 
-Read from **S3** in the runner's region — `s3://opteryx-bench-corpora/<version>/`
-— where the transfer is free. GCS to EC2 is internet egress at ~$0.12/GB: ~76 GB
-per run is ~$9, or about $270/month at daily cadence, more than the compute it
-feeds. In-region S3 transfer avoids that egress cost.
+Stored in **GCS** at `gs://opteryx_data/benchmarks/<version>/` (us-east1),
+which the runner reads in the same region (~500 MiB/s). It is also the copy the
+engine can query, because **Opteryx has a GCS filesystem and no S3 one**
+(`opteryx/connectors/io_systems/`).
 
-`--also-gcs` writes a second copy to `gs://opteryx_data/benchmarks/<version>/`.
-The runner never reads it. It exists because **Opteryx has a GCS filesystem and
-no S3 one** (`opteryx/connectors/io_systems/`), so without it the corpora cannot
-be referenced from the engine at all. ~$1.75/month in storage, no egress.
+`s3://opteryx-bench-corpora/<version>/` is the legacy copy the EC2 runner read,
+kept until the AWS side is destroyed. `corpus/publish.py` writes both from the same local
+tree, so they carry the same manifest and cannot drift. `v2026-09-skene3` was
+copied S3 → GCS on 2026-12-04 and verified: same 532 objects and sizes, and
+byte-identical manifests, so corpus hashes stay continuous across the move.
 
 ```bash
 python corpus/convert.py --checkout ../opteryx-core --all      # build the corpora
@@ -111,19 +135,36 @@ Known results and why (2026-09-28, local opteryx-core 0.9.143+3596: 21 PASS, 1 D
 ## Setup
 
 ```bash
-cd infra && terraform init && terraform apply \
-    -var vpc_id=vpc-… -var subnet_id=subnet-…
+cd infra/gcp && terraform init
+env -u GOOGLE_APPLICATION_CREDENTIALS \
+    GOOGLE_OAUTH_ACCESS_TOKEN="$(gcloud auth print-access-token)" terraform apply
+cd ../.. && infra/gcp/deploy-launcher.sh
 ```
 
-Then set `AWS_BENCH_ROLE_ARN` (from the terraform output), `OPTERYX_CLIENT_ID`
-and `OPTERYX_CLIENT_SECRET` as repository secrets, build and publish the corpora,
-and read [PREFLIGHT.md](PREFLIGHT.md).
+Apply as yourself. Terraform otherwise takes `GOOGLE_APPLICATION_CREDENTIALS`
+when it is set, which may be a service account key that cannot (or should not)
+manage IAM. Terraform owns the three identities, their roles and grants, and
+the startup script in GCS; `deploy-launcher.sh` builds and deploys the launcher
+from source and lets the Actions identity invoke it. Changing the startup
+script is an apply; changing the launcher is a redeploy.
+
+| Identity | Can |
+|---|---|
+| `wrenchy-bench-actions` (GitHub, via WIF, this repo only) | invoke the launcher; read `benchmarks/results/` |
+| `wrenchy-bench-launcher` (Cloud Run) | create VMs, only as the runner; read the startup script |
+| `wrenchy-bench-runner` (the VM) | read the bucket and the wheel repo; write only `benchmarks/results/`; delete only `wrenchy-bench-*` VMs |
+
+Publishing to opteryx.telemetry still reads the opteryx PAT from AWS Secrets
+Manager (`ichnos/opteryx-pat`), through the AWS Actions role. That is the last
+AWS dependency.
 
 ### Runaway protection
 
-Two layers, each covering the other's blind spot: the instance self-terminates
-after its run completes (or times out), which assumes it got there and the
-kernel is responsive; and a 1-hour CloudWatch alarm carrying the native
-`arn:aws:automate:<region>:ec2:terminate` action, armed by the launcher,
-which assumes nothing. A run that wedges is terminated by the alarm. The
-collector holds no `ec2` write permissions at all - terminating is AWS's job.
+Two layers, each covering the other's blind spot: the VM deletes itself when
+the run completes, and its own 75-minute watchdog reports the run `failed` and
+deletes it if it does not — both assume the guest is responsive. Beneath them,
+the launcher sets GCE's `max-run-duration` to 90 minutes with action `DELETE`,
+which Compute Engine enforces from outside the guest and assumes nothing. A
+guest shutdown alone would only STOP a GCE VM, which is why the box deletes
+itself rather than powering off. The collector holds no Compute Engine
+permission at all.

@@ -2,8 +2,8 @@
 
 Daily performance baselining for [Opteryx](https://github.com/mabel-dev/opteryx-core).
 
-Eight workloads, one `c8g.4xlarge`, daily. Corpora are built once
-and stored, never regenerated. Results land in `opteryx.benchmarks.telemetry`
+Eight workloads, one `n4a-standard-16` (Google Axion, the opteryx.app fleet's
+machine family), daily. Corpora are built once and stored, never regenerated. Results land in `opteryx.benchmarks.telemetry`
 and on a [GitHub Pages site](https://mabel-dev.github.io/wrenchy-bench/).
 
 ## Purpose
@@ -30,7 +30,7 @@ systems.
 | ClickBench rewritten | Parquet (rugo) · zstd | `hits_rugo` | 43 | 5 | 8.8 GB |
 | ClickBench | Skene · lz4 | `hits_skene` | 43 | 5 | 12.4 GB |
 
-323 queries, ≈ 22 minutes per run. Stock CPython 3.14.
+323 queries, ≈ 15 minutes per run from launch to results. Stock CPython 3.14.
 
 > **ClickBench rewritten** is the canonical files rewritten through rugo's own
 > writer at its defaults (zstd, 64k-row row groups, column-major blocks of 4) —
@@ -52,15 +52,27 @@ systems.
 > being compared against a different format. ClickBench keeps its three
 > formats, because there the format is the point.
 
-The box installs the **published wheel** rather than building from source, so
-a number is attributable to an exact opteryx-core release rather than to
-"whatever main was". The version is recorded on every run.
+The box installs the **published Artifact Registry build** — the wheel
+opteryx.app itself runs, compiled for the fleet's CPU (SVE2) — on the fleet's
+machine family, rather than building from source. A number is attributable to
+an exact opteryx-core release rather than to "whatever main was", and it
+measures what opteryx.app's users get. The version and the build (`sve2` or
+`base`) are recorded on every run.
+
+Until 2026-12-04 the suite ran on an AWS `c8g.4xlarge` with the PyPI wheel. On
+the same wheel (0.10.3) the two machines measured within a few percent of each
+other overall (median query ratio 1.01), so the switch is a step in the history
+mostly from the engine build, not the hardware.
 
 ## Comparability
 
 Each benchmark's job is to make this run comparable to the previous run.
 
-Results are compared against the trailing baseline (four non-suspect runs).
+Results are compared against the trailing baseline: the last four non-suspect
+runs on the same corpus, the same machine type and the same engine build (the
+PyPI wheel or the Artifact Registry SVE2 build). A change of machine or build
+starts a new baseline; until it has two runs, regressions are not checked, and
+the report says so.
 
 - **Codec postures differ by design.** The ClickBench Skene mirror is `lz4` (the
   local benchmark posture); parquet corpora are `zstd`/`snappy` (the storage

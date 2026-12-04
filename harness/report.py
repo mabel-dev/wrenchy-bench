@@ -97,19 +97,37 @@ def load_history(site_data: str) -> list[dict]:
     return sorted(history, key=lambda run: run["run_date"])
 
 
-def detect(current: dict, history: list[dict]) -> list[dict]:
-    """Compare this run's minimums against the trailing baseline.
+def platform(run: dict) -> tuple[str, str]:
+    """The machine and engine build a number was measured on.
 
-    Only non-suspect runs form a baseline, and only runs whose corpus hashes
-    match: a corpus rebuild moves every number in a line, and reporting that as
-    113 simultaneous regressions is noise, not signal.
+    Runs from before `engine_isa` was recorded are all the PyPI wheel, which is
+    the base build.
     """
-    usable = [
+    return (run.get("instance_type") or "", run.get("engine_isa") or "base")
+
+
+def baseline_runs(current: dict, history: list[dict]) -> list[dict]:
+    """The trailing runs this one is compared against.
+
+    Only non-suspect runs, only runs whose corpus hashes match — a corpus
+    rebuild moves every number in a line, and reporting that as 113
+    simultaneous regressions is noise, not signal — and only runs on the same
+    platform. The corpus hashes do NOT move when the machine does (the move to
+    GCP copied the corpora byte for byte), so without the platform check the
+    first runs on new hardware were judged against the old machine's history.
+    """
+    return [
         run
         for run in history
         if run.get("status") == "ok"
         and run.get("corpus_hashes") == current.get("corpus_hashes")
+        and platform(run) == platform(current)
     ][-BASELINE_RUNS:]
+
+
+def detect(current: dict, history: list[dict]) -> list[dict]:
+    """Compare this run's minimums against the trailing baseline."""
+    usable = baseline_runs(current, history)
 
     findings: list[dict] = []
 
@@ -193,16 +211,40 @@ def detect(current: dict, history: list[dict]) -> list[dict]:
 GRAVITON = {"6": "AWS Graviton2", "7": "AWS Graviton3", "8": "AWS Graviton4"}
 
 
+# Google's name for the silicon in its Arm machine families, for the same
+# reason: lscpu says Neoverse-N3 (n4a) or Neoverse-V2 (c4a), not Axion.
+GCE_ARM = {"c4a": "Google Axion", "n4a": "Google Axion", "t2a": "Ampere Altra"}
+
+
 # GiB of memory per vCPU in AWS's compute / general / memory-optimised classes.
 MEMORY_PER_VCPU = {"c": 2, "m": 4, "r": 8}
 
+# GiB per vCPU in GCE's predefined shapes. Exact for the Arm families above;
+# GCE's x86 families vary per generation, so they are not derived.
+GCE_MEMORY_PER_VCPU = {"highcpu": 2, "standard": 4, "highmem": 8}
+
+
+def is_gce(instance_type: str) -> bool:
+    """GCE names are <family>-<shape>-<vcpus> (n4a-standard-16); EC2's are
+    <family>.<size> (c8g.4xlarge)."""
+    return "-" in instance_type and "." not in instance_type
+
 
 def catalogue_spec(instance_type: str) -> tuple[int | None, int | None]:
-    """(vCPUs, GiB) as AWS sells the instance, derived from its name.
+    """(vCPUs, GiB) as the cloud sells the instance, derived from its name.
 
     Measured MemTotal is always a little under the sold figure (the kernel
     keeps some), so the site quotes the catalogue number people recognise.
     """
+    if is_gce(instance_type):
+        family, _, rest = instance_type.partition("-")
+        shape, _, count = rest.rpartition("-")
+        if not count.isdigit():
+            return None, None
+        vcpus = int(count)
+        ratio = GCE_MEMORY_PER_VCPU.get(shape) if family in GCE_ARM else None
+        return vcpus, (vcpus * ratio if ratio else None)
+
     family, _, size = instance_type.partition(".")
     if size == "large":
         vcpus = 2
@@ -216,23 +258,33 @@ def catalogue_spec(instance_type: str) -> tuple[int | None, int | None]:
     return vcpus, (vcpus * ratio if ratio else None)
 
 
+def processor_and_arch(instance_type: str) -> tuple[str | None, str | None]:
+    """The marketed processor name and the architecture, where the name says."""
+    if is_gce(instance_type):
+        processor = GCE_ARM.get(instance_type.split("-")[0])
+        return processor, ("arm64" if processor else None)
+    family = instance_type.split(".")[0]
+    # Graviton families are <class><generation>g[d|n|e...], e.g. c8g, m7gd.
+    if len(family) >= 3 and family[1].isdigit() and family[2] == "g":
+        return GRAVITON.get(family[1]), "arm64"
+    return None, ("x86_64" if family else None)
+
+
 def host_spec(run: dict) -> dict:
     """The box the run measured on, as the site shows it."""
     host = run.get("host") or {}
     instance_type = run.get("instance_type") or ""
-    family = instance_type.split(".")[0]
     cpu = host.get("cpu_model")
     if cpu and cpu.startswith("0x"):
         cpu = None  # arm64 /proc/cpuinfo's implementer code, not a name
-    # Graviton families are <class><generation>g[d|n|e...], e.g. c8g, m7gd.
-    if len(family) >= 3 and family[1].isdigit() and family[2] == "g":
-        processor = GRAVITON.get(family[1])
-        if processor:
-            cpu = f"{processor} ({cpu})" if cpu else processor
+    processor, arch = processor_and_arch(instance_type)
+    if processor:
+        cpu = f"{processor} ({cpu})" if cpu else processor
     vcpus, memory_gib = catalogue_spec(instance_type)
     return {
         "instance_type": instance_type or None,
         "availability_zone": run.get("availability_zone") or None,
+        "arch": arch,
         "cpu_model": cpu,
         "cpu_count": host.get("cpu_count") or vcpus,
         "memory_gib": memory_gib,
@@ -265,6 +317,7 @@ def summarise(run: dict, current: dict) -> dict:
         "status": run.get("status"),
         "engine_version": run.get("engine_version"),
         "engine_build": run.get("engine_build"),
+        "engine_isa": run.get("engine_isa"),
         "git_sha": run.get("git_sha"),
         "instance_type": run.get("instance_type"),
         "host": host_spec(run),
@@ -275,15 +328,31 @@ def summarise(run: dict, current: dict) -> dict:
     }
 
 
-def render_markdown(summary: dict, findings: list[dict]) -> str:
+def render_markdown(summary: dict, findings: list[dict], baseline_count: int) -> str:
+    isa = summary.get("engine_isa")
     out = [
         f"# Daily bench · {summary['run_id']}",
         "",
-        f"**{summary['status'].upper()}** · "
-        f"opteryx {summary['engine_version']}+{summary['engine_build']} · "
-        f"`{(summary.get('git_sha') or '')[:8]}` · {summary.get('instance_type') or 'unknown host'}",
+        (
+            f"**{summary['status'].upper()}** · "
+            f"opteryx {summary['engine_version']}+{summary['engine_build']}"
+            f"{f' ({isa} build)' if isa else ''} · "
+            f"`{(summary.get('git_sha') or '')[:8]}` · {summary.get('instance_type') or 'unknown host'}"
+        ),
         "",
     ]
+
+    # Fewer than two baseline runs means no regression can be reported at all
+    # (detect() needs two). Said out loud so a quiet report on new hardware is
+    # not read as a clean one.
+    if baseline_count < 2:
+        out += [
+            (
+                f"Baseline: {baseline_count} comparable run(s) on this platform and corpus — "
+                "regressions are not checked until there are two."
+            ),
+            "",
+        ]
 
     drift = (summary.get("calibration") or {}).get("drift")
     if drift is not None:
@@ -326,9 +395,15 @@ def main() -> int:
     with open(os.path.join(args.bundle, "results.jsonl")) as handle:
         records = [json.loads(line) for line in handle if line.strip()]
 
-    current = {"lines": minimums(records), "corpus_hashes": run.get("corpus_hashes")}
+    current = {
+        "lines": minimums(records),
+        "corpus_hashes": run.get("corpus_hashes"),
+        "instance_type": run.get("instance_type"),
+        "engine_isa": run.get("engine_isa"),
+    }
     history = load_history(args.site_data)
     findings = detect(current, history)
+    baseline_count = len(baseline_runs(current, history))
     if run.get("status") in ("failed", "degraded"):
         # The run itself says it is not clean; that must reach the issue
         # step even if no single query crossed a threshold.
@@ -359,7 +434,8 @@ def main() -> int:
         {
             key: run_summary.get(key)
             for key in (
-                "run_id", "run_date", "status", "engine_version", "engine_build", "host", "totals"
+                "run_id", "run_date", "status", "engine_version", "engine_build", "engine_isa",
+                "host", "totals",
             )
         }
         for run_summary in load_history(args.site_data)
@@ -368,7 +444,7 @@ def main() -> int:
     with open(os.path.join(args.site_data, "index.json"), "w") as handle:
         json.dump(index, handle, indent=1)
 
-    report = render_markdown(summary, findings)
+    report = render_markdown(summary, findings, baseline_count)
     with open(os.path.join(args.bundle, "REPORT.md"), "w") as handle:
         handle.write(report)
     print(report)

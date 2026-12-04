@@ -1,17 +1,28 @@
 name: daily benchmark run
 
-# Launches one benchmark run daily at 11:00 UTC. The Lambda launches the EC2
-# instance with its configured engine version (latest by default). It does not
-# poll PyPI or compare versions. It dispatches collect.yml to wait for the
-# bundle, publish telemetry, and update the results site.
+# Launches one benchmark run daily by calling the launcher, a Cloud Run
+# function in mabeldev (infra/gcp/). The launcher starts one VM on the
+# opteryx.app fleet's machine family (n4a-standard-16) with its configured
+# engine: the latest Artifact Registry build, i.e. what opteryx.app runs. It
+# does not poll for releases or compare versions. This workflow then dispatches
+# collect.yml to wait for the bundle, publish telemetry and update the results.
 
 on:
   schedule:
     - cron: "0 09 * * *" # 09:00 UTC daily
   workflow_dispatch:
+    inputs:
+      engine_version:
+        description: 'opteryx-core version to measure: "latest" or an exact X.Y.Z'
+        required: false
+        default: latest
+      engine_isa:
+        description: '"sve2" (the fleet build) or "base" (GAR wheels up to 0.10.3)'
+        required: false
+        default: sve2
 
 permissions:
-  id-token: write # OIDC to AWS
+  id-token: write # OIDC to GCP
   actions: write # to dispatch collect.yml
 
 concurrency:
@@ -19,54 +30,59 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  AWS_REGION: us-east-1
-  AWS_BENCH_ROLE_ARN: arn:aws:iam::045121776141:role/opteryx-bench-actions
+  # Not secrets: identifiers. The workload identity binding is what restricts
+  # them, and it admits only this repository.
+  GCP_WIF_PROVIDER: projects/762690895289/locations/global/workloadIdentityPools/github/providers/github
+  GCP_BENCH_SERVICE_ACCOUNT: wrenchy-bench-actions@mabeldev.iam.gserviceaccount.com
+  LAUNCHER_URL: https://wrenchy-bench-launcher-762690895289.us-east1.run.app
 
 jobs:
   launch:
     runs-on: ubuntu-latest
     steps:
-      - uses: aws-actions/configure-aws-credentials@v4
+      - id: auth
+        uses: google-github-actions/auth@v2
         with:
-          role-to-assume: ${{ env.AWS_BENCH_ROLE_ARN }}
-          aws-region: ${{ env.AWS_REGION }}
-
-      - id: inflight
-        name: Refuse to launch while a run is already going
-        # Avoid overlapping instances if a previous daily run is still active.
-        run: |
-          set -euo pipefail
-          live=$(aws ec2 describe-instances \
-            --filters \
-              "Name=tag:project,Values=wrenchy-bench" \
-              "Name=instance-state-name,Values=pending,running,shutting-down" \
-            --query 'Reservations[].Instances[].InstanceId' \
-            --output text)
-          if [ -n "${live}" ] && [ "${live}" != "None" ]; then
-            printf '::warning::run already in flight (%s); skipping launch\n' \
-              "${live}"
-            echo "proceed=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "proceed=true" >> "$GITHUB_OUTPUT"
-          fi
+          workload_identity_provider: ${{ env.GCP_WIF_PROVIDER }}
+          service_account: ${{ env.GCP_BENCH_SERVICE_ACCOUNT }}
+          token_format: id_token
+          id_token_audience: ${{ env.LAUNCHER_URL }}
+          id_token_include_email: true
 
       - id: launch
         name: Start the run
-        if: steps.inflight.outputs.proceed == 'true'
-        # Lambda owns the AMI, instance type, user-data, tags and kill-switch.
-        # An empty event uses its configured engine version (latest by default).
+        # The launcher owns the machine, image, identity and kill-switch, and
+        # refuses (409) while an earlier run is still alive, so two runs never
+        # overlap. A 409 is a skipped day, not a failed one.
+        env:
+          ID_TOKEN: ${{ steps.auth.outputs.id_token }}
+          ENGINE_VERSION: ${{ inputs.engine_version || 'latest' }}
+          ENGINE_ISA: ${{ inputs.engine_isa || 'sve2' }}
         run: |
           set -euo pipefail
-          aws lambda invoke --function-name opteryx-bench-launcher \
-            --payload '{}' \
-            --cli-binary-format raw-in-base64-out /tmp/launch.json >/dev/null
-          cat /tmp/launch.json
-          run_id=$(python3 -c \
-            'import json; print(json.load(open("/tmp/launch.json"))["run_id"])')
-          echo "run_id=${run_id}" >> "$GITHUB_OUTPUT"
+          body=$(jq -nc --arg v "$ENGINE_VERSION" --arg i "$ENGINE_ISA" \
+            '{engine_version: $v, engine_isa: $i}')
+          code=$(curl -sS -o /tmp/launch.json -w '%{http_code}' -X POST "$LAUNCHER_URL" \
+            -H "Authorization: Bearer ${ID_TOKEN}" -H 'Content-Type: application/json' \
+            --max-time 170 -d "$body")
+          cat /tmp/launch.json; echo
+          case "$code" in
+            200)
+              echo "run_id=$(jq -r .run_id /tmp/launch.json)" >> "$GITHUB_OUTPUT"
+              echo "proceed=true" >> "$GITHUB_OUTPUT"
+              ;;
+            409)
+              echo "::warning::run already in flight; skipping launch"
+              echo "proceed=false" >> "$GITHUB_OUTPUT"
+              ;;
+            *)
+              echo "::error::launcher answered HTTP ${code}"
+              exit 1
+              ;;
+          esac
 
       - name: Hand off to the collector
-        if: steps.inflight.outputs.proceed == 'true'
+        if: steps.launch.outputs.proceed == 'true'
         # Dispatch the collector for this run id so it waits for and collects
         # the exact bundle that this launch will write.
         env:

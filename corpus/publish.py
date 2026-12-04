@@ -6,15 +6,13 @@ single query executes.
 
     python corpus/publish.py --source ../opteryx-core/scratch/job_rugo --name job_rugo
 
-Publishes to `s3://opteryx-bench-corpora/<version>/<corpus>/`, which is what
-the benchmark box reads — in-region, so the transfer is free. GCS to EC2 would
-be ~$9 a run in egress, more than the compute it feeds.
+Publishes to `gs://opteryx_data/benchmarks/<version>/<corpus>/`, which is what
+the GCP runner reads and what the engine can query the corpora from as datasets.
 
-`--also-gcs` additionally writes `gs://opteryx_data/benchmarks/<version>/…`.
-That copy is never read by the runner; it exists so the corpora are queryable
-as datasets, because Opteryx has a GCS filesystem and no S3 one. Both copies
-come from the same local tree in the same publish run and carry the same
-manifest, so they cannot drift.
+Also writes `s3://opteryx-bench-corpora/<version>/<corpus>/`, the legacy copy
+the EC2 runner reads until it is decommissioned (see config.S3_CORPUS_PREFIX).
+Both copies come from the same local tree in the same publish run and carry the
+same manifest, so they cannot drift.
 
 Rebuilding a corpus means a NEW version prefix, never an overwrite. The old
 prefix stays so a comparison across the rebuild is still possible, and the
@@ -71,11 +69,6 @@ def main() -> int:
     parser.add_argument("--name", required=True, choices=sorted(CORPORA), help="corpus key")
     parser.add_argument("--version", default=CORPUS_VERSION)
     parser.add_argument("--generator", default="", help="tool + version that produced it")
-    parser.add_argument(
-        "--also-gcs",
-        action="store_true",
-        help="additionally write the engine-facing GCS copy (never read by the runner)",
-    )
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
 
@@ -119,21 +112,21 @@ def main() -> int:
     if not args.dry_run:
         print(f"wrote {manifest.write(source, built)}")
 
-    s3 = f"{S3_CORPUS_PREFIX}/{args.version}/{args.name}/"
     gcs = f"{GCS_PREFIX}/{args.version}/{args.name}"
+    s3 = f"{S3_CORPUS_PREFIX}/{args.version}/{args.name}/"
 
     if args.dry_run:
-        print(f"dry run — validated only, nothing written\n  would publish → {s3}")
-        if args.also_gcs:
-            print(f"  would write engine copy → {gcs}")
+        print(
+            f"dry run — validated only, nothing written\n  would publish → {gcs}\n"
+            f"  would write legacy EC2 copy → {s3}"
+        )
         return 0
 
-    push_s3(source, s3, False)
-    print(f"published → {s3}")
+    push_gcs(source, gcs, False)
+    print(f"published → {gcs}")
 
-    if args.also_gcs:
-        push_gcs(source, gcs, False)
-        print(f"engine copy → {gcs}")
+    push_s3(source, s3, False)
+    print(f"legacy EC2 copy → {s3}")
 
     return 0
 

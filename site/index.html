@@ -407,8 +407,13 @@ function events(history) {
   const notes = new Map();
   history.forEach((run, i) => {
     if (i === 0) return;
+    const changes = [];
     const was = history[i - 1].host?.instance_type, now = run.host?.instance_type;
-    if (was && now && was !== now) notes.set(i, `instance ${was} → ${now}`);
+    if (was && now && was !== now) changes.push(`instance ${was} → ${now}`);
+    // Runs before engine_isa was recorded were all the PyPI (base) wheel.
+    const wasIsa = history[i - 1].engine_isa || "base", nowIsa = run.engine_isa || "base";
+    if (wasIsa !== nowIsa) changes.push(`engine build ${wasIsa} → ${nowIsa}`);
+    if (changes.length) notes.set(i, changes.join("; "));
   });
   for (const ev of EVENTS) {
     const i = history.findIndex(run => run.run_id >= ev.from);
@@ -591,7 +596,7 @@ function render(index) {
   const headline = `
     <dl class="headline">
       <div><dt>Latest run</dt><dd>${latest.run_id}</dd></div>
-      <div><dt>Engine</dt><dd>${latest.engine_version}+${latest.engine_build}</dd></div>
+      <div><dt>Engine</dt><dd>${latest.engine_version}+${latest.engine_build}${latest.engine_isa === "sve2" ? " (SVE2 build)" : ""}</dd></div>
       <div><dt>Runs recorded</dt><dd>${index.length}</dd></div>
       ${machine(latest.host)}
     </dl>`;
@@ -600,8 +605,10 @@ function render(index) {
   // and a change of instance type is a trend break, not an engine change.
   function machine(host) {
     if (!host || !host.instance_type) return "";
-    // Graviton families are <class><generation>g…, e.g. c8g; the rest are x86.
-    const arch = /^[a-z]\dg/.test(host.instance_type) ? "ARM" : "x86";
+    // host.arch is recorded from n4a onwards; older runs were all EC2, where
+    // Graviton families are <class><generation>g…, e.g. c8g, and the rest x86.
+    const arch = host.arch ? (host.arch === "arm64" ? "ARM" : "x86")
+      : /^[a-z]\dg/.test(host.instance_type) ? "ARM" : "x86";
     // "AWS Graviton4 (Neoverse-V2)" -> "AWS Graviton4"; the core is in the tip.
     const cpu = (host.cpu_model || host.instance_type).replace(/\s*\(.*\)$/, "");
     const detail = [arch, host.cpu_count != null ? `${host.cpu_count} CPUs` : null]

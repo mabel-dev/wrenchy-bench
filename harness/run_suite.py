@@ -103,9 +103,46 @@ def engine_identity(python: str) -> dict:
         "engine_version": identity[0],
         "engine_build": int(identity[1]),
         "engine_path": identity[2],
+        "engine_isa": engine_isa(identity[2]),
         "git_sha": None,
         "git_dirty": None,
     }
+
+
+# Compiled into simd_probe ONLY when opteryx-core is built with
+# OPTERYX_TARGET_SVE2 (draken/simd/simd_env.cpp, under OPTERYX_SVE2_VL128_BUILD):
+# it is the guard's refusal message. The engine exposes no build-target flag of
+# its own, and the SVE2 wheel has the same filename as PyPI's base aarch64
+# wheel, so this string is the only thing that tells the two apart on disk.
+_SVE2_BUILD_MARKER = b"Artifact Registry fleet build"
+
+
+def engine_isa(engine_path: str) -> str | None:
+    """`sve2` for the Artifact Registry fleet build, `base` otherwise.
+
+    None when simd_probe cannot be found at all, so a layout change upstream
+    reads as unknown rather than as a confident `base`.
+    """
+    compiled = os.path.join(os.path.dirname(engine_path), "compiled")
+    try:
+        probes = [name for name in os.listdir(compiled) if name.startswith("simd_probe")
+                  and name.endswith(".so")]
+    except OSError:
+        return None
+    if not probes:
+        return None
+    for name in probes:
+        with open(os.path.join(compiled, name), "rb") as handle:
+            if _SVE2_BUILD_MARKER in handle.read():
+                return "sve2"
+    return "base"
+
+
+def _basename(value: str) -> str:
+    """GCE's metadata server answers with resource paths
+    (`projects/<n>/machineTypes/n4a-standard-16`, `projects/<n>/zones/us-east1-b`);
+    EC2's with bare names. Recorded as bare names either way."""
+    return value.rsplit("/", 1)[-1]
 
 
 def harness_identity() -> dict:
@@ -273,6 +310,12 @@ def main() -> int:
     parser.add_argument("--run-id", default=None, help="defaults to the UTC start time")
     parser.add_argument("--only", default=None, help="comma-separated line ids, for a partial run")
     parser.add_argument("--skip-calibration", action="store_true")
+    parser.add_argument(
+        "--require-engine-isa",
+        choices=("sve2", "base"),
+        default=None,
+        help="refuse to run unless the installed engine is this build",
+    )
     args = parser.parse_args()
 
     data_root = os.path.abspath(args.data_root)
@@ -286,6 +329,14 @@ def main() -> int:
     lines = [SUITE_BY_ID[i] for i in args.only.split(",")] if args.only else SUITE
 
     identity = engine_identity(args.python)
+    # A box meant to measure the fleet build that got the base wheel instead
+    # would produce plausible numbers for the wrong engine — the same filename
+    # sits on both indexes. Stopped here, before a minute of corpus sync is spent.
+    if args.require_engine_isa and identity["engine_isa"] != args.require_engine_isa:
+        raise SystemExit(
+            f"engine build is {identity['engine_isa'] or 'unknown'}, not "
+            f"{args.require_engine_isa}: {identity['engine_path']} is the wrong wheel"
+        )
     preload = resolve_preload(args.python)
     corpus_hashes = verify_corpora(data_root, lines)
     facts = probe.host_facts()
@@ -358,8 +409,8 @@ def main() -> int:
         "calibration": calibration,
         "lines": line_results,
         "host": facts,
-        "instance_type": os.environ.get("BENCH_INSTANCE_TYPE", ""),
-        "availability_zone": os.environ.get("BENCH_AZ", ""),
+        "instance_type": _basename(os.environ.get("BENCH_INSTANCE_TYPE", "")),
+        "availability_zone": _basename(os.environ.get("BENCH_AZ", "")),
         "storage": os.environ.get("BENCH_STORAGE", ""),
     }
 
