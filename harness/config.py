@@ -28,14 +28,14 @@ from dataclasses import dataclass
 # v2026-09-skene3 was copied here from S3 by Storage Transfer Service on
 # 2026-12-04 and checked object by object; every MANIFEST.json is byte-identical,
 # so corpus hashes are continuous across the move.
+#
+# The S3 buckets were destroyed with the AWS stack on 2026-12-04. What was only
+# there is archived here first: the EC2 runs' result bundles under
+# benchmarks/results/runs/, and the retired corpora (v2026-08-skene2, and the
+# TPC-H / JOB / H2O Skene mirrors of v2026-09-skene3) under
+# benchmarks/archive/s3-corpora/.
 GCS_BUCKET = "opteryx_data"
 GCS_PREFIX = f"gs://{GCS_BUCKET}/benchmarks"
-
-# ⛔ LEGACY: what the EC2 runner reads, in its own region, until it is
-# decommissioned. corpus/publish.py writes both so the two runners cannot read
-# different data while they overlap. Delete with the AWS infrastructure.
-S3_CORPUS_PREFIX = "s3://opteryx-bench-corpora"
-S3_RESULTS_PREFIX = "s3://opteryx-bench-results"
 
 # The same datasets as v2026-08-skene2, rebuilt in skene format v3 (column-major,
 # 65,536-row row groups fetched in blocks of 4, files closed at 4 GiB) by

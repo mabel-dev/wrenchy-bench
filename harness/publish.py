@@ -1,9 +1,9 @@
 """Turn a run bundle into Parquet and commit it to opteryx.benchmarks.*
 
 Runs in GitHub Actions, not on the benchmark box: the box's only job is to
-produce numbers and put them in S3. Everything downstream — the schema, the
+produce numbers and put them in GCS. Everything downstream — the schema, the
 credentials, the retry — lives here where it can be re-run without paying for
-another four hours of EC2.
+another benchmark VM.
 
 Parquet is written with rugo's own writer (`pip install rugo`), which is
 PyArrow- and NumPy-free, so the control plane has the same "no PyArrow"
@@ -17,8 +17,9 @@ mean putting Firestore and GCS keys into CI.
 Credentials are a client_id and a PAT, where the PAT IS the client_secret —
 authenticate.opteryx.app's token endpoint verifies a PAT first and falls back
 to the legacy client record, so both take the same shape. The workflow reads
-them from AWS Secrets Manager rather than from GitHub secrets, so the platform
-credential has one home and rotating it there is enough.
+them from GCP Secret Manager (`wrenchy-bench-opteryx-pat`) rather than from
+GitHub secrets, so rotating the platform credential is one
+`gcloud secrets versions add`, not a repository settings change.
 """
 
 from __future__ import annotations
@@ -118,7 +119,7 @@ def _post(url: str, body: dict | None, token: str | None = None) -> dict:
 
 
 def resolve_credentials(secret: str, default_client_id: str) -> tuple[str, str]:
-    """Get (client_id, client_secret) out of the Secrets Manager string.
+    """Get (client_id, client_secret) out of the Secret Manager string.
 
     The stored secret is documented as "client_id/client_secret" but may hold
     either the pair as JSON or the bare PAT, and the two are indistinguishable

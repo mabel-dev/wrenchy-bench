@@ -125,6 +125,6 @@ published for download.
 
 ## Development
 
-Building, running, and operating this harness — the AWS/GitHub pipeline,
+Building, running, and operating this harness — the GCP/GitHub pipeline,
 corpus builds, local runs, and infrastructure setup — is covered in
 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).

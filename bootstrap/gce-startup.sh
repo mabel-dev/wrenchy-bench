@@ -3,7 +3,7 @@
 # GCE startup script for a benchmark run on the opteryx.app fleet's machine
 # family (N4A / Google Axion), measuring the Artifact Registry build that
 # opteryx.app runs rather than the PyPI wheel. The GCP counterpart of
-# bootstrap/user-data.sh, which stays the EC2 runner's until it is retired.
+# bootstrap/user-data.sh, the EC2 runner's script (removed with the AWS stack).
 #
 # Inputs are instance metadata attributes, not a templated header:
 #

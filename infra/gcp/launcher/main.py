@@ -1,9 +1,9 @@
 """Launch the daily benchmark VM when invoked by GitHub Actions.
 
-The GCP counterpart of infra/lambda/launch.py. Actions can invoke this function
-but holds no Compute Engine permission of its own: the function owns the
-machine type, image, disk, identity, metadata and kill-switch, so a workflow
-can start a benchmark run and nothing else.
+The GCP counterpart of the AWS runner's launcher Lambda (removed 2026-12-04).
+Actions can invoke this function but holds no Compute Engine permission of its
+own: the function owns the machine type, image, disk, identity, metadata and
+kill-switch, so a workflow can start a benchmark run and nothing else.
 
 Configuration comes from environment variables set by terraform. The startup
 script is read from GCS at launch rather than baked in: the script is data, so

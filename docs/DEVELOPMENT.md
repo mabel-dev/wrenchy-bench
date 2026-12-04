@@ -56,15 +56,13 @@ harness/
   publish.py      Parquet via rugo, committed through the upload service
 corpus/
   convert.py      build the corpora (rugo parquet, and the ClickBench Skene mirror) from upstream parquet, once
-  publish.py      manifest, push to GCS, mirror to S3
+  publish.py      manifest, push to GCS
 infra/
   gcp/            terraform for the identities, the launcher (Cloud Run function)
                   and deploy-launcher.sh
   find-run.sh, wait-for-run.sh   the collector's helpers
-  main.tf, lambda/   LEGACY: the AWS runner, retired 2026-12-04, not yet destroyed
 bootstrap/
   gce-startup.sh  what the VM runs
-  user-data.sh    LEGACY: what the EC2 instance ran
 site/             the static results browser
 docs/PREFLIGHT.md what this still needs from opteryx-core
 ```
@@ -85,11 +83,14 @@ which the runner reads in the same region (~500 MiB/s). It is also the copy the
 engine can query, because **Opteryx has a GCS filesystem and no S3 one**
 (`opteryx/connectors/io_systems/`).
 
-`s3://opteryx-bench-corpora/<version>/` is the legacy copy the EC2 runner read,
-kept until the AWS side is destroyed. `corpus/publish.py` writes both from the same local
-tree, so they carry the same manifest and cannot drift. `v2026-09-skene3` was
-copied S3 → GCS on 2026-12-04 and verified: same 532 objects and sizes, and
-byte-identical manifests, so corpus hashes stay continuous across the move.
+Until 2026-12-04 they were also in S3, for the EC2 runner. `v2026-09-skene3`
+was copied S3 → GCS and verified (same 532 objects and sizes, byte-identical
+manifests, so corpus hashes stay continuous across the move). The corpora that
+existed only in S3 were archived to `gs://opteryx_data/benchmarks/archive/s3-corpora/`
+before the buckets were destroyed: `v2026-08-skene2`, and the TPC-H, JOB and
+H2O Skene mirrors retired from `v2026-09-skene3` on 2026-10-21. Nothing reads
+them. The EC2 runs' result bundles are under `benchmarks/results/runs/` beside
+the GCP ones.
 
 ```bash
 python corpus/convert.py --checkout ../opteryx-core --all      # build the corpora
@@ -150,13 +151,24 @@ script is an apply; changing the launcher is a redeploy.
 
 | Identity | Can |
 |---|---|
-| `wrenchy-bench-actions` (GitHub, via WIF, this repo only) | invoke the launcher; read `benchmarks/results/` |
+| `wrenchy-bench-actions` (GitHub, via WIF, this repo only) | invoke the launcher; read `benchmarks/results/`; read the `wrenchy-bench-opteryx-pat` secret |
 | `wrenchy-bench-launcher` (Cloud Run) | create VMs, only as the runner; read the startup script |
 | `wrenchy-bench-runner` (the VM) | read the bucket and the wheel repo; write only `benchmarks/results/`; delete only `wrenchy-bench-*` VMs |
 
-Publishing to opteryx.telemetry still reads the opteryx PAT from AWS Secrets
-Manager (`ichnos/opteryx-pat`), through the AWS Actions role. That is the last
-AWS dependency.
+Publishing to opteryx.telemetry reads the opteryx client credentials
+(`{"client_id", "client_secret"}`) from GCP Secret Manager,
+`wrenchy-bench-opteryx-pat`. Terraform owns the secret and the grant; the value
+is added out of band, so it is never in a plan or the state. To rotate it:
+
+```bash
+gcloud secrets versions add wrenchy-bench-opteryx-pat --project mabeldev --data-file=-
+```
+
+It was copied from AWS Secrets Manager (`ichnos/opteryx-pat`), which belongs to
+ichnos and is still there: rotating that one does not rotate this one.
+
+Nothing runs on AWS. The AWS stack (the EC2 runner, its launcher Lambda, the S3
+buckets and the GitHub OIDC role) was destroyed on 2026-12-04.
 
 ### Runaway protection
 

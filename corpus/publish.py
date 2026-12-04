@@ -9,11 +9,6 @@ single query executes.
 Publishes to `gs://opteryx_data/benchmarks/<version>/<corpus>/`, which is what
 the GCP runner reads and what the engine can query the corpora from as datasets.
 
-Also writes `s3://opteryx-bench-corpora/<version>/<corpus>/`, the legacy copy
-the EC2 runner reads until it is decommissioned (see config.S3_CORPUS_PREFIX).
-Both copies come from the same local tree in the same publish run and carry the
-same manifest, so they cannot drift.
-
 Rebuilding a corpus means a NEW version prefix, never an overwrite. The old
 prefix stays so a comparison across the rebuild is still possible, and the
 manifest hash change is what tells the reporter to attribute a trend break to
@@ -35,7 +30,6 @@ from harness.config import (  # noqa: E402
     CORPORA,
     CORPUS_VERSION,
     GCS_PREFIX,
-    S3_CORPUS_PREFIX,
 )
 
 
@@ -44,14 +38,6 @@ def _require(tool: str, hint: str) -> str:
     if not path:
         raise SystemExit(f"{tool} is not on PATH — {hint}")
     return path
-
-
-def push_s3(source: str, destination: str, dry_run: bool = False) -> None:
-    _require("aws", "install the AWS CLI")
-    argv = ["aws", "s3", "sync", "--only-show-errors", f"{source}/", destination]
-    if dry_run:
-        argv.append("--dryrun")
-    subprocess.run(argv, check=True)
 
 
 def push_gcs(source: str, destination: str, dry_run: bool = False) -> None:
@@ -113,20 +99,13 @@ def main() -> int:
         print(f"wrote {manifest.write(source, built)}")
 
     gcs = f"{GCS_PREFIX}/{args.version}/{args.name}"
-    s3 = f"{S3_CORPUS_PREFIX}/{args.version}/{args.name}/"
 
     if args.dry_run:
-        print(
-            f"dry run — validated only, nothing written\n  would publish → {gcs}\n"
-            f"  would write legacy EC2 copy → {s3}"
-        )
+        print(f"dry run — validated only, nothing written\n  would publish → {gcs}")
         return 0
 
     push_gcs(source, gcs, False)
     print(f"published → {gcs}")
-
-    push_s3(source, s3, False)
-    print(f"legacy EC2 copy → {s3}")
 
     return 0
 
