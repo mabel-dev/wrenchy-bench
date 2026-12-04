@@ -5,7 +5,8 @@
 # writes its bundle under the results prefix and deletes itself. The collector
 # reads the bundle. Three identities, each holding only its own step:
 #
-#   actions   invoke the launcher, read results            (GitHub, via WIF)
+#   actions   invoke the launcher, read results and the publishing secret
+#                                                          (GitHub, via WIF)
 #   launcher  create benchmark VMs as the runner           (Cloud Run)
 #   runner    read corpora + wheels, write results, delete itself   (the VM)
 #
@@ -212,4 +213,23 @@ resource "google_storage_bucket_iam_member" "actions_results" {
     description = "Read benchmarks/results/ and list the bucket"
     expression  = "resource.name.startsWith(\"${local.object_path}/${local.results_prefix}\") || resource.type == \"storage.googleapis.com/Bucket\""
   }
+}
+
+# The opteryx.app client credentials the collector publishes telemetry with
+# ({"client_id", "client_secret"}). Terraform owns the secret and who may read
+# it; the value is added out of band (`gcloud secrets versions add`), so it is
+# never in the plan or the state. Copied from AWS Secrets Manager
+# (ichnos/opteryx-pat, which ichnos still owns) on 2026-12-04.
+resource "google_secret_manager_secret" "opteryx_pat" {
+  secret_id = "wrenchy-bench-opteryx-pat"
+  labels    = { project = "wrenchy-bench" }
+  replication {
+    auto {}
+  }
+}
+
+resource "google_secret_manager_secret_iam_member" "actions_opteryx_pat" {
+  secret_id = google_secret_manager_secret.opteryx_pat.id
+  role      = "roles/secretmanager.secretAccessor"
+  member    = google_service_account.actions.member
 }

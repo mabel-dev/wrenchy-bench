@@ -18,6 +18,11 @@ output "workload_identity_provider" {
   value       = "${var.wif_pool}/providers/github"
 }
 
+output "opteryx_pat_secret" {
+  description = "OPTERYX_PAT_SECRET in collect.yml"
+  value       = google_secret_manager_secret.opteryx_pat.secret_id
+}
+
 output "bootstrap_url" {
   value = "gs://${google_storage_bucket_object.bootstrap.bucket}/${google_storage_bucket_object.bootstrap.name}"
 }

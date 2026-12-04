@@ -17,7 +17,7 @@ on:
 
 permissions:
   contents: write
-  id-token: write # OIDC to GCP (results) and AWS (the publishing credential)
+  id-token: write # OIDC to GCP: results and the publishing credential
   issues: write
 
 concurrency:
@@ -26,16 +26,12 @@ concurrency:
 
 env:
   # Not secrets: identifiers. What restricts them is the trust on the other
-  # side — the workload identity binding admits only this repository, and the
-  # AWS role's OIDC trust is scoped to `repo:mabel-dev/wrenchy-bench:*`.
+  # side — the workload identity binding admits only this repository.
   GCP_WIF_PROVIDER: projects/762690895289/locations/global/workloadIdentityPools/github/providers/github
   GCP_BENCH_SERVICE_ACCOUNT: wrenchy-bench-actions@mabeldev.iam.gserviceaccount.com
   RESULTS_PREFIX: gs://opteryx_data/benchmarks/results
-  # AWS remains for one thing: the opteryx PAT the publish step reads from
-  # Secrets Manager. The runner, corpora and results are all in GCP now.
-  AWS_REGION: us-east-1
-  AWS_BENCH_ROLE_ARN: arn:aws:iam::045121776141:role/opteryx-bench-actions
-  OPTERYX_PAT_SECRET: ichnos/opteryx-pat
+  # GCP Secret Manager, readable only by the Actions identity (infra/gcp).
+  OPTERYX_PAT_SECRET: wrenchy-bench-opteryx-pat
   OPTERYX_CLIENT_ID: xb500
 
 jobs:
@@ -82,14 +78,6 @@ jobs:
         continue-on-error: true # findings set a non-zero exit; that is data, not a broken job
         run: python harness/report.py --bundle bundle --site-data site/data
 
-      - uses: aws-actions/configure-aws-credentials@v4
-        # Only for the PAT below. Not fatal to the job: publishing never gates
-        # the site data, and neither does reaching the account that holds it.
-        continue-on-error: true
-        with:
-          role-to-assume: ${{ env.AWS_BENCH_ROLE_ARN }}
-          aws-region: ${{ env.AWS_REGION }}
-
       - name: Publish to opteryx.telemetry
         # Runs after the site data is written and never gates it. The suite
         # must not depend on the thing it measures: a platform outage costs a
@@ -97,11 +85,12 @@ jobs:
         continue-on-error: true
         run: |
           pip install --quiet rugo
-          # The PAT is the client_secret. Read from Secrets Manager, masked
-          # before it can reach a log line, and never written to disk.
-          SECRET=$(aws secretsmanager get-secret-value \
-            --secret-id "$OPTERYX_PAT_SECRET" --query SecretString --output text)
+          # {"client_id", "client_secret"}. Read from Secret Manager, masked
+          # (whole and the secret alone) before it can reach a log line, and
+          # never written to disk.
+          SECRET=$(gcloud secrets versions access latest --secret "$OPTERYX_PAT_SECRET")
           echo "::add-mask::$SECRET"
+          echo "::add-mask::$(python -c 'import json,sys; print(json.loads(sys.argv[1])["client_secret"])' "$SECRET")"
           OPTERYX_CREDENTIALS="$SECRET" python harness/publish.py --bundle bundle
 
       - name: Commit the run to the site
