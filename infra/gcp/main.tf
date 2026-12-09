@@ -37,9 +37,9 @@ provider "google" {
 }
 
 locals {
-  bucket          = "opteryx_data"
-  results_prefix  = "benchmarks/results/"
-  bootstrap_key   = "benchmarks/bootstrap/gce-startup.sh"
+  bucket          = google_storage_bucket.bench.name
+  results_prefix  = "results/"
+  bootstrap_key   = "bootstrap/gce-startup.sh"
   object_path     = "projects/_/buckets/${local.bucket}/objects"
   instance_prefix = "projects/${var.project}/zones/${var.zone}/instances/wrenchy-bench-"
   disk_prefix     = "projects/${var.project}/zones/${var.zone}/disks/wrenchy-bench-"
@@ -60,6 +60,24 @@ resource "google_storage_bucket_object" "bootstrap" {
 }
 
 # ---------------------------------------------------------------------------
+# The bench's own bucket: corpora, run bundles, the bootstrap and patches.
+# Moved out of opteryx_data/benchmarks/ on 2026-12-09: opteryx_data is for
+# Opteryx-managed data only, and the bench holds no grant on it. Private, uniform
+# access, never public; force_destroy off so a stray destroy cannot take the
+# corpora (whose hashes the history depends on) with it.
+# ---------------------------------------------------------------------------
+
+resource "google_storage_bucket" "bench" {
+  name                        = "mabeldev-benchmarks"
+  location                    = upper(var.region)
+  storage_class               = "STANDARD"
+  uniform_bucket_level_access = true
+  public_access_prevention    = "enforced"
+  force_destroy               = false
+  labels                      = { project = "wrenchy-bench" }
+}
+
+# ---------------------------------------------------------------------------
 # Runner: the VM's identity.
 # ---------------------------------------------------------------------------
 
@@ -72,10 +90,11 @@ import {
 resource "google_service_account" "runner" {
   account_id   = "wrenchy-bench-runner"
   display_name = "wrenchy-bench runner"
-  description  = "Benchmark VM: reads corpora and wheels, writes benchmarks/results/ only"
+  description  = "Benchmark VM: reads corpora and wheels, writes results/ only"
 }
 
-# Corpora (and harness patches) are read from the bucket.
+# Corpora and harness patches are read from the bench bucket, which holds
+# nothing but the bench's own files.
 resource "google_storage_bucket_iam_member" "runner_read" {
   bucket = local.bucket
   role   = "roles/storage.objectViewer"
@@ -91,7 +110,7 @@ resource "google_storage_bucket_iam_member" "runner_results" {
   member = google_service_account.runner.member
   condition {
     title       = "wrenchy-bench-results-only"
-    description = "Write only under benchmarks/results/"
+    description = "Write only under results/"
     expression  = "resource.name.startsWith(\"${local.object_path}/${local.results_prefix}\")"
   }
 }
@@ -210,7 +229,7 @@ resource "google_storage_bucket_iam_member" "actions_results" {
   member = google_service_account.actions.member
   condition {
     title       = "wrenchy-bench-results-read"
-    description = "Read benchmarks/results/ and list the bucket"
+    description = "Read results/ and list the bucket"
     expression  = "resource.name.startsWith(\"${local.object_path}/${local.results_prefix}\") || resource.type == \"storage.googleapis.com/Bucket\""
   }
 }

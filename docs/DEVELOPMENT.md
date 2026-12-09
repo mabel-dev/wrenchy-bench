@@ -12,11 +12,11 @@ Axion) in us-east1-b, created fresh for each run. Nothing is built from source.
 workload identity pool and calls the launcher, a Cloud Run function
 (`infra/gcp/launcher/`). The launcher refuses while an earlier run is alive,
 then creates the VM with the startup script from
-`gs://opteryx_data/benchmarks/bootstrap/`. It does not check for releases or
+`gs://mabeldev-benchmarks/bootstrap/`. It does not check for releases or
 compare versions; `latest` is whatever GAR serves. The VM installs the engine
 from GAR, syncs the corpora from GCS, runs the suite with
 `--require-engine-isa sve2`, writes its bundle to
-`gs://opteryx_data/benchmarks/results/runs/<run_id>/` and deletes itself.
+`gs://mabeldev-benchmarks/results/runs/<run_id>/` and deletes itself.
 `daily.yml` dispatches `collect.yml` with the run id; the collector waits for
 `STATUS`, compares against history, publishes telemetry and commits the run to
 `history/`. The results are shown on the
@@ -38,8 +38,8 @@ curl -X POST https://wrenchy-bench-launcher-762690895289.us-east1.run.app \
 ```
 
 To try an uncommitted harness without merging it, upload `git diff` to
-`gs://opteryx_data/benchmarks/patches/<name>.patch` and pass
-`"harness_patch": "gs://opteryx_data/benchmarks/patches/<name>.patch"`; the run
+`gs://mabeldev-benchmarks/patches/<name>.patch` and pass
+`"harness_patch": "gs://mabeldev-benchmarks/patches/<name>.patch"`; the run
 records `harness_dirty: true`. A direct call is not collected automatically:
 dispatch `collect.yml` with its run id.
 
@@ -81,7 +81,7 @@ populated from the first run.
 
 ## Corpora
 
-Stored in **GCS** at `gs://opteryx_data/benchmarks/<version>/` (us-east1),
+Stored in **GCS** at `gs://mabeldev-benchmarks/<version>/` (us-east1),
 which the runner reads in the same region (~500 MiB/s). It is also the copy the
 engine can query, because **Opteryx has a GCS filesystem and no S3 one**
 (`opteryx/connectors/io_systems/`).
@@ -89,10 +89,10 @@ engine can query, because **Opteryx has a GCS filesystem and no S3 one**
 Until 2026-12-04 they were also in S3, for the EC2 runner. `v2026-09-skene3`
 was copied S3 → GCS and verified (same 532 objects and sizes, byte-identical
 manifests, so corpus hashes stay continuous across the move). The corpora that
-existed only in S3 were archived to `gs://opteryx_data/benchmarks/archive/s3-corpora/`
+existed only in S3 were archived to `gs://mabeldev-benchmarks/archive/s3-corpora/`
 before the buckets were destroyed: `v2026-08-skene2`, and the TPC-H, JOB and
 H2O Skene mirrors retired from `v2026-09-skene3` on 2026-10-21. Nothing reads
-them. The EC2 runs' result bundles are under `benchmarks/results/runs/` beside
+them. The EC2 runs' result bundles are under `results/runs/` beside
 the GCP ones.
 
 ```bash
@@ -154,9 +154,9 @@ script is an apply; changing the launcher is a redeploy.
 
 | Identity | Can |
 |---|---|
-| `wrenchy-bench-actions` (GitHub, via WIF, this repo only) | invoke the launcher; read `benchmarks/results/`; read the `wrenchy-bench-opteryx-pat` secret |
+| `wrenchy-bench-actions` (GitHub, via WIF, this repo only) | invoke the launcher; read `results/` in `mabeldev-benchmarks`; read the `wrenchy-bench-opteryx-pat` secret |
 | `wrenchy-bench-launcher` (Cloud Run) | create VMs, only as the runner; read the startup script |
-| `wrenchy-bench-runner` (the VM) | read the bucket and the wheel repo; write only `benchmarks/results/`; delete only `wrenchy-bench-*` VMs |
+| `wrenchy-bench-runner` (the VM) | read `mabeldev-benchmarks` and the wheel repo; write only `results/`; delete only `wrenchy-bench-*` VMs |
 
 Publishing to opteryx.telemetry reads the opteryx client credentials
 (`{"client_id", "client_secret"}`) from GCP Secret Manager,

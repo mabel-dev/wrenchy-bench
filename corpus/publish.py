@@ -6,7 +6,7 @@ single query executes.
 
     python corpus/publish.py --source ../opteryx-core/scratch/job_rugo --name job_rugo
 
-Publishes to `gs://opteryx_data/benchmarks/<version>/<corpus>/`, which is what
+Publishes to `gs://mabeldev-benchmarks/<version>/<corpus>/`, which is what
 the GCP runner reads and what the engine can query the corpora from as datasets.
 
 Rebuilding a corpus means a NEW version prefix, never an overwrite. The old

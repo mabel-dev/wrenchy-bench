@@ -26,3 +26,8 @@ output "opteryx_pat_secret" {
 output "bootstrap_url" {
   value = "gs://${google_storage_bucket_object.bootstrap.bucket}/${google_storage_bucket_object.bootstrap.name}"
 }
+
+output "bench_bucket" {
+  description = "The bench's own bucket (replacing benchmarks/ in opteryx_data)"
+  value       = "gs://${google_storage_bucket.bench.name}"
+}

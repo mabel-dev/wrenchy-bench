@@ -29,7 +29,7 @@ env:
   # side — the workload identity binding admits only this repository.
   GCP_WIF_PROVIDER: projects/762690895289/locations/global/workloadIdentityPools/github/providers/github
   GCP_BENCH_SERVICE_ACCOUNT: wrenchy-bench-actions@mabeldev.iam.gserviceaccount.com
-  RESULTS_PREFIX: gs://opteryx_data/benchmarks/results
+  RESULTS_PREFIX: gs://mabeldev-benchmarks/results
   # GCP Secret Manager, readable only by the Actions identity (infra/gcp).
   OPTERYX_PAT_SECRET: wrenchy-bench-opteryx-pat
   OPTERYX_CLIENT_ID: xb500

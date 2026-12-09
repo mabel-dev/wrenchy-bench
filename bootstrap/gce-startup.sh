@@ -16,7 +16,7 @@
 #   harness-patch    optional gs:// URL of a patch applied on top of the ref,
 #                    for trying an uncommitted harness; the run records
 #                    harness_dirty=true, so its provenance stays honest
-#   corpus-prefix    gs://opteryx_data/benchmarks/v2026-09-skene3
+#   corpus-prefix    gs://mabeldev-benchmarks/v2026-09-skene3
 #   results-prefix   gs://… ; the bundle lands in <results-prefix>/runs/<run-id>/
 #   run-id           the run identifier
 #

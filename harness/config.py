@@ -31,11 +31,15 @@ from dataclasses import dataclass
 #
 # The S3 buckets were destroyed with the AWS stack on 2026-12-04. What was only
 # there is archived here first: the EC2 runs' result bundles under
-# benchmarks/results/runs/, and the retired corpora (v2026-08-skene2, and the
+# results/runs/, and the retired corpora (v2026-08-skene2, and the
 # TPC-H / JOB / H2O Skene mirrors of v2026-09-skene3) under
-# benchmarks/archive/s3-corpora/.
-GCS_BUCKET = "opteryx_data"
-GCS_PREFIX = f"gs://{GCS_BUCKET}/benchmarks"
+# archive/s3-corpora/.
+#
+# All of it moved from gs://opteryx_data/benchmarks/ to this bucket on
+# 2026-12-09, same paths minus the benchmarks/ prefix: opteryx_data is for
+# Opteryx-managed data only.
+GCS_BUCKET = "mabeldev-benchmarks"
+GCS_PREFIX = f"gs://{GCS_BUCKET}"
 
 # The same datasets as v2026-08-skene2, rebuilt in skene format v3 (column-major,
 # 65,536-row row groups fetched in blocks of 4, files closed at 4 GiB) by
