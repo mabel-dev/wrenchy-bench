@@ -25,8 +25,10 @@ QUERY_COLUMNS: list[tuple[str, str]] = [
     # not guaranteed unique if a second variant of a line is ever added.
     ("line", "VARCHAR"),
     # A timestamp rather than a date: two runs in one day must still order, and
-    # a re-run after a failure is a normal thing to want.
-    ("run_date", "VARCHAR"),
+    # a re-run after a failure is a normal thing to want. TIMESTAMP, in UTC,
+    # not ISO text: the records carry the manifest's string and to_parquet
+    # converts it (see utc_timestamp).
+    ("run_date", "TIMESTAMP"),
     ("engine_version", "VARCHAR"),
     ("engine_build", "INT32"),
     ("benchmark", "VARCHAR"),

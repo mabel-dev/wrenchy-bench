@@ -39,7 +39,7 @@ from harness.config import (  # noqa: E402
     TELEMETRY_COLLECTION,
     TELEMETRY_WORKSPACE,
 )
-from harness.schema import QUERY_COLUMNS, RUN_COLUMNS, flatten_run  # noqa: E402
+from harness.schema import QUERY_COLUMNS, RUN_COLUMNS, flatten_run, utc_timestamp  # noqa: E402
 
 PART_CEILING = 30 * 1024 * 1024  # the service returns 413 above this
 # No /v1/ prefix: authenticate.opteryx.app mounts its routers with no prefix
@@ -97,6 +97,10 @@ def to_parquet(records: list[dict], columns: list[tuple[str, str]]) -> bytes:
     names, vectors = [], []
     for name, kind in columns:
         values = [record.get(name) for record in records]
+        if kind == "TIMESTAMP":
+            # Records carry ISO-8601 text from the manifest; draken takes only
+            # datetimes. Parsed here, once, for every TIMESTAMP column.
+            values = [utc_timestamp(v) if isinstance(v, str) else v for v in values]
         names.append(name.encode())
         vectors.append(vector_from_sequence(values, kinds[kind]))
 
