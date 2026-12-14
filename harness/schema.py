@@ -70,8 +70,12 @@ QUERY_COLUMNS: list[tuple[str, str]] = [
 
 RUN_COLUMNS: list[tuple[str, str]] = [
     ("run_id", "VARCHAR"),
-    ("run_date", "VARCHAR"),
-    ("finished", "VARCHAR"),
+    # Real timestamps, in UTC, so the table can be charted and filtered as time
+    # (Explore only offers a time axis for DATE/TIMESTAMP). The manifest keeps
+    # them as ISO-8601 text; flatten_run converts. run_id stays text: it is the
+    # key, and "2026-12-14T00:31Z" is a name, not a measurement.
+    ("run_date", "TIMESTAMP"),
+    ("finished", "TIMESTAMP"),
     ("status", "VARCHAR"),
     ("engine_version", "VARCHAR"),
     ("engine_build", "INT32"),
@@ -129,7 +133,24 @@ OPERATION_COLUMNS: list[tuple[str, str]] = [
 ]
 
 
+import datetime  # noqa: E402
 import json  # noqa: E402
+
+
+def utc_timestamp(value: str | None) -> datetime.datetime | None:
+    """Parse a manifest ISO-8601 string into an aware UTC datetime.
+
+    The harness writes these with datetime.now(timezone.utc).isoformat(), so
+    they carry +00:00; a naive one would be a bug upstream, and is refused
+    rather than guessed at — assuming UTC would be silently wrong on a box with
+    another local zone.
+    """
+    if value is None:
+        return None
+    parsed = datetime.datetime.fromisoformat(value)
+    if parsed.tzinfo is None:
+        raise ValueError(f"timestamp {value!r} has no UTC offset")
+    return parsed.astimezone(datetime.timezone.utc)
 
 
 def flatten_run(run: dict) -> dict:
@@ -140,8 +161,8 @@ def flatten_run(run: dict) -> dict:
 
     return {
         "run_id": run["run_id"],
-        "run_date": run["run_date"],
-        "finished": run.get("finished"),
+        "run_date": utc_timestamp(run["run_date"]),
+        "finished": utc_timestamp(run.get("finished")),
         "status": run.get("status"),
         "engine_version": run.get("engine_version"),
         "engine_build": run.get("engine_build"),
