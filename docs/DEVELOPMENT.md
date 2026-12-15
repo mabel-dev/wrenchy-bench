@@ -158,10 +158,18 @@ script is an apply; changing the launcher is a redeploy.
 | `wrenchy-bench-launcher` (Cloud Run) | create VMs, only as the runner; read the startup script |
 | `wrenchy-bench-runner` (the VM) | read `mabeldev-benchmarks` and the wheel repo; write only `results/`; delete only `wrenchy-bench-*` VMs |
 
-Publishing to opteryx.telemetry reads the opteryx client credentials
-(`{"client_id", "client_secret"}`) from GCP Secret Manager,
-`wrenchy-bench-opteryx-pat`. Terraform owns the secret and the grant; the value
-is added out of band, so it is never in a plan or the state. To rotate it:
+Publishing to opteryx.benchmarks authenticates as the workflow over GitHub
+OIDC: `harness/publish.py` exchanges the job's ID token at authenticate.opteryx,
+and the mabel-dev org binding there (pinned to `refs/heads/main`) decides the
+client, which needs writer on `opteryx.benchmarks`. Nothing is stored.
+
+The old credential is still there until an OIDC publish has worked: the opteryx
+client credentials (`{"client_id", "client_secret"}`, client `xb500`) in GCP
+Secret Manager, `wrenchy-bench-opteryx-pat`, which `publish.py` still uses when
+`OPTERYX_CREDENTIALS` is set (a run by hand, say). Once OIDC has published,
+remove the secret and the Actions identity's grant on it from `infra/gcp` and
+revoke the PAT. Terraform owns the secret and the grant; the value is added out
+of band, so it is never in a plan or the state. To rotate it meanwhile:
 
 ```bash
 gcloud secrets versions add wrenchy-bench-opteryx-pat --project mabeldev --data-file=-

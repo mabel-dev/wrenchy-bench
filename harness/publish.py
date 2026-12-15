@@ -14,12 +14,15 @@ TARGET, PUT each part (30MB ceiling), POST /commit with APPEND. It needs a
 client-credential pair and nothing else — the in-process catalog route would
 mean putting Firestore and GCS keys into CI.
 
-Credentials are a client_id and a PAT, where the PAT IS the client_secret —
-authenticate.opteryx.app's token endpoint verifies a PAT first and falls back
-to the legacy client record, so both take the same shape. The workflow reads
-them from GCP Secret Manager (`wrenchy-bench-opteryx-pat`) rather than from
-GitHub secrets, so rotating the platform credential is one
-`gcloud secrets versions add`, not a repository settings change.
+In Actions it authenticates as the workflow over GitHub OIDC: the job's ID
+token (audience https://authenticate.opteryx.app) is exchanged at the token
+endpoint (RFC 8693), and the mabel-dev org binding in authenticate.opteryx
+decides which client that is. Nothing is stored, so nothing is rotated. The
+client needs writer on opteryx.benchmarks.
+
+Outside Actions (or to force the old path) set OPTERYX_CREDENTIALS to a
+client_id and PAT, as JSON {"client_id", "client_secret"} or the bare PAT
+with OPTERYX_CLIENT_ID; the PAT IS the client_secret.
 """
 
 from __future__ import annotations
@@ -49,6 +52,11 @@ PART_CEILING = 30 * 1024 * 1024  # the service returns 413 above this
 # found on the first real (non-dry-run) publish: HTTP 404 on /v1/token.
 AUTH_URL = os.environ.get("OPTERYX_AUTH_URL", "https://authenticate.opteryx.app/token")
 UPLOAD_URL = os.environ.get("OPTERYX_UPLOAD_URL", "https://upload.opteryx.app/v1/upload")
+# The audience authenticate.opteryx verifies on a GitHub OIDC token: the
+# service itself, as opteryx-upload's GitHubOIDCAuthenticator requests it.
+OIDC_AUDIENCE = os.environ.get("OPTERYX_OIDC_AUDIENCE", "https://authenticate.opteryx.app")
+TOKEN_EXCHANGE_GRANT_TYPE = "urn:ietf:params:oauth:grant-type:token-exchange"
+JWT_TOKEN_TYPE = "urn:ietf:params:oauth:token-type:jwt"
 
 
 # --------------------------------------------------------------------------
@@ -169,6 +177,62 @@ def get_token(client_id: str, client_secret: str) -> str:
         return json.loads(response.read())["access_token"]
 
 
+def github_oidc_token(audience: str = OIDC_AUDIENCE) -> str:
+    """The job's GitHub OIDC token for `audience`.
+
+    Only there when the job grants `permissions: id-token: write`, which is
+    what sets the two ACTIONS_ID_TOKEN_REQUEST_* variables.
+    """
+    request_url = os.environ.get("ACTIONS_ID_TOKEN_REQUEST_URL")
+    request_token = os.environ.get("ACTIONS_ID_TOKEN_REQUEST_TOKEN")
+    if not request_url or not request_token:
+        raise RuntimeError(
+            "no GitHub OIDC token: the job needs `permissions: id-token: write`, "
+            "or set OPTERYX_CREDENTIALS to use a client_id and PAT"
+        )
+    # The URL already carries ?api-version=...; the audience is a URL itself.
+    separator = "&" if "?" in request_url else "?"
+    url = f"{request_url}{separator}audience={urllib.parse.quote(audience, safe='')}"
+    request = urllib.request.Request(url)
+    request.add_header("Authorization", f"Bearer {request_token}")
+    request.add_header("Accept", "application/json")
+    with urllib.request.urlopen(request, timeout=60) as response:
+        value = json.loads(response.read()).get("value")
+    if not value:
+        raise RuntimeError("the Actions token service returned no token")
+    return value
+
+
+def exchange_oidc_token(subject_token: str) -> str:
+    """Exchange a workload OIDC token for an Opteryx access token (RFC 8693).
+
+    Form-encoded, like the client_credentials grant above.
+    """
+    body = urllib.parse.urlencode(
+        {
+            "grant_type": TOKEN_EXCHANGE_GRANT_TYPE,
+            "subject_token": subject_token,
+            "subject_token_type": JWT_TOKEN_TYPE,
+        }
+    ).encode()
+    request = urllib.request.Request(AUTH_URL, data=body, method="POST")
+    request.add_header("Content-Type", "application/x-www-form-urlencoded")
+    with urllib.request.urlopen(request, timeout=120) as response:
+        return json.loads(response.read())["access_token"]
+
+
+def access_token() -> str:
+    """A stored client_id + PAT when one is given, otherwise this job over OIDC."""
+    secret = os.environ.get("OPTERYX_CREDENTIALS")
+    if secret:
+        client_id, client_secret = resolve_credentials(
+            secret, os.environ.get("OPTERYX_CLIENT_ID", "xb500")
+        )
+        return get_token(client_id, client_secret)
+    print("credentials: GitHub OIDC (no stored secret)")
+    return exchange_oidc_token(github_oidc_token())
+
+
 def upload_table(token: str, dataset: str, blob: bytes, message: str) -> dict:
     """Session → parts → commit. Appends; never overwrites.
 
@@ -246,10 +310,7 @@ def main() -> int:
             print(f"wrote {path} ({len(blob) / 1024:.0f} KB)")
         return 0
 
-    client_id, client_secret = resolve_credentials(
-        os.environ["OPTERYX_CREDENTIALS"], os.environ.get("OPTERYX_CLIENT_ID", "xb500")
-    )
-    token = get_token(client_id, client_secret)
+    token = access_token()
     message = f"daily bench {run['run_id']} ({run['engine_version']}+{run['engine_build']})"
 
     for dataset, blob in ((TABLE_QUERIES, queries_blob), (TABLE_RUNS, runs_blob)):
