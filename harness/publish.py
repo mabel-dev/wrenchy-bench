@@ -208,12 +208,21 @@ def exchange_oidc_token(subject_token: str) -> str:
     """Exchange a workload OIDC token for an Opteryx access token (RFC 8693).
 
     Form-encoded, like the client_credentials grant above.
+
+    NAMES ITS CLIENT. Since authenticate.opteryx ef82f35 (2026-12-15) the
+    exchange looks up both this repository's bindings and the mabel-dev
+    org-wide binding, and refuses with a bare 401 (ambiguous_binding) when
+    they belong to different clients and the request names neither. The
+    public docs did not say so as of 2026-12-21. Sent, client_id restricts
+    the match to that client's bindings: xb500's, registered for this
+    repository and collect.yml on main.
     """
     body = urllib.parse.urlencode(
         {
             "grant_type": TOKEN_EXCHANGE_GRANT_TYPE,
             "subject_token": subject_token,
             "subject_token_type": JWT_TOKEN_TYPE,
+            "client_id": os.environ.get("OPTERYX_CLIENT_ID", "xb500"),
         }
     ).encode()
     request = urllib.request.Request(AUTH_URL, data=body, method="POST")
