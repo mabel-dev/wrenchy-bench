@@ -80,13 +80,33 @@ jobs:
         # must not depend on the thing it measures: a platform outage costs a
         # table commit, not a day of history.
         continue-on-error: true
-        # GitHub OIDC, exchanged at authenticate.opteryx: no stored secret.
-        # The mabel-dev org binding (pinned to refs/heads/main; daily.yml
-        # dispatches this with --ref main) decides the client, which needs
-        # writer on opteryx.benchmarks.
+        # GitHub OIDC first, exchanged at authenticate.opteryx: no stored
+        # secret. The federated credential there (pinned to refs/heads/main;
+        # daily.yml dispatches this with --ref main) decides the client, which
+        # needs writer on opteryx.benchmarks.
+        #
+        # ⛔ OIDC HAS NOT BEEN SEEN TO PUBLISH. Collect runs from 2026-12-15
+        # on failed this step (the 2026-12-19 and -20 runs never reached the
+        # table) and, it being continue-on-error, nothing said so. Until an OIDC publish succeeds,
+        # the stored PAT is handed to publish.py as a FALLBACK: it is used only
+        # if the exchange fails, and then with an Actions warning on the run.
+        # Remove the fallback (and the secret, infra/gcp/main.tf) once the run
+        # page stops showing that warning.
+        env:
+          OPTERYX_PAT_SECRET: wrenchy-bench-opteryx-pat
+          OPTERYX_CLIENT_ID: xb500
         run: |
           pip install --quiet rugo
-          python harness/publish.py --bundle bundle
+          # Masked (whole and the client_secret alone) before it can reach a
+          # log line, and never written to disk.
+          FALLBACK=$(gcloud secrets versions access latest --secret "$OPTERYX_PAT_SECRET" || true)
+          if [ -n "$FALLBACK" ]; then
+            echo "::add-mask::$FALLBACK"
+            echo "::add-mask::$(python -c 'import json,sys; print(json.loads(sys.argv[1])["client_secret"])' "$FALLBACK" 2>/dev/null)"
+          else
+            echo "::warning::could not read $OPTERYX_PAT_SECRET; publishing over OIDC with no fallback"
+          fi
+          OPTERYX_FALLBACK_CREDENTIALS="$FALLBACK" python harness/publish.py --bundle bundle
 
       - name: Commit the run to the history
         # ⛔ REBASE BEFORE PUSH, WITH RETRIES. The job checks out main when it

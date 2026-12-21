@@ -166,7 +166,9 @@ client, which needs writer on `opteryx.benchmarks`. Nothing is stored.
 The old credential is still there until an OIDC publish has worked: the opteryx
 client credentials (`{"client_id", "client_secret"}`, client `xb500`) in GCP
 Secret Manager, `wrenchy-bench-opteryx-pat`, which `publish.py` still uses when
-`OPTERYX_CREDENTIALS` is set (a run by hand, say). Once OIDC has published,
+`OPTERYX_CREDENTIALS` is set (a run by hand, say). `collect.yml` also passes it
+as `OPTERYX_FALLBACK_CREDENTIALS`, used only when the OIDC exchange fails and
+then with a warning on the run. Once OIDC has published (no such warning),
 remove the secret and the Actions identity's grant on it from `infra/gcp` and
 revoke the PAT. Terraform owns the secret and the grant; the value is added out
 of band, so it is never in a plan or the state. To rotate it meanwhile:

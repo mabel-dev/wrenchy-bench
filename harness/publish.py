@@ -31,6 +31,7 @@ import argparse
 import json
 import os
 import sys
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -221,16 +222,52 @@ def exchange_oidc_token(subject_token: str) -> str:
         return json.loads(response.read())["access_token"]
 
 
+def _pat_token(secret: str) -> str:
+    client_id, client_secret = resolve_credentials(
+        secret, os.environ.get("OPTERYX_CLIENT_ID", "xb500")
+    )
+    return get_token(client_id, client_secret)
+
+
+def _describe(error: Exception) -> str:
+    """Status and body of an HTTP error; authenticate.opteryx says no more than that."""
+    if isinstance(error, urllib.error.HTTPError):
+        body = error.read().decode(errors="replace")[:300]
+        return f"HTTP {error.code} {body}".strip()
+    return f"{type(error).__name__}: {error}"
+
+
 def access_token() -> str:
-    """A stored client_id + PAT when one is given, otherwise this job over OIDC."""
+    """A stored client_id + PAT when one is given, otherwise this job over OIDC.
+
+    OPTERYX_CREDENTIALS forces the stored pair (a run by hand). In Actions the
+    OIDC exchange goes first; if it fails and OPTERYX_FALLBACK_CREDENTIALS is
+    set, the stored pair publishes instead. The fallback is LOUD: an Actions
+    warning on the run, because the step is continue-on-error and a quiet
+    fallback would hide a broken binding exactly as the quiet failure hid a
+    week of missing rows (2026-12-15 to 2026-12-21).
+    """
     secret = os.environ.get("OPTERYX_CREDENTIALS")
     if secret:
-        client_id, client_secret = resolve_credentials(
-            secret, os.environ.get("OPTERYX_CLIENT_ID", "xb500")
-        )
-        return get_token(client_id, client_secret)
+        return _pat_token(secret)
+
     print("credentials: GitHub OIDC (no stored secret)")
-    return exchange_oidc_token(github_oidc_token())
+    try:
+        return exchange_oidc_token(github_oidc_token())
+    except (urllib.error.URLError, RuntimeError, KeyError, ValueError) as error:
+        reason = _describe(error)
+        fallback = os.environ.get("OPTERYX_FALLBACK_CREDENTIALS")
+        if not fallback:
+            print(f"::error title=OIDC publish failed::{reason}", file=sys.stderr)
+            raise
+        print(
+            f"::warning title=OIDC publish failed, used the stored PAT::{reason}. "
+            "Check the federated credential for this repository at authenticate.opteryx "
+            "(numeric repository id as subject, job_workflow_ref pinned to "
+            "collect.yml@refs/heads/main, audience https://authenticate.opteryx.app).",
+            file=sys.stderr,
+        )
+        return _pat_token(fallback)
 
 
 def upload_table(token: str, dataset: str, blob: bytes, message: str) -> dict:
