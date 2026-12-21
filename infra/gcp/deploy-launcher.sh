@@ -52,6 +52,7 @@ gcloud run deploy "${SERVICE}" \
     --min-instances 0 --max-instances 1 --concurrency 1 \
     --timeout 180 --memory 512Mi \
     --set-env-vars "$(IFS=,; echo "${ENV_VARS[*]}")" \
+    --update-labels "managed-by=deploy-launcher,commit-sha=$(git -C "${REPO}" rev-parse HEAD)" \
     --quiet
 
 gcloud run services add-iam-policy-binding "${SERVICE}" \
